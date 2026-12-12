@@ -1,0 +1,135 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func absoluteAppDir(dir string) (string, error) {
+	if !local(dir) || !filepath.IsAbs(dir) {
+		return "", errors.New("请选择本地文件夹")
+	}
+	resolved, e := filepath.EvalSymlinks(dir)
+	if e != nil || !equalAppPaths(filepath.Clean(dir), resolved) {
+		return "", errors.New("请选择实际文件夹")
+	}
+	if st, e := os.Stat(resolved); e != nil || !st.IsDir() {
+		return "", errors.New("文件夹无法打开")
+	}
+	return resolved, nil
+}
+func equalAppPaths(a, b string) bool {
+	if filepath.Separator == '\\' {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+func rebuildCreateFolder(w http.ResponseWriter, r *http.Request, origin string) {
+	if r.Method != "POST" || r.Header.Get("Origin") != origin {
+		http.Error(w, "只允许本机软件创建文件夹", 403)
+		return
+	}
+	var req struct{ Dir, Name string }
+	if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); e != nil || !safeLeaf(req.Name) {
+		http.Error(w, "文件夹名称不合法", 400)
+		return
+	}
+	d, e := absoluteAppDir(req.Dir)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	p := filepath.Join(d, req.Name)
+	if e = os.Mkdir(p, 0700); errors.Is(e, os.ErrExist) {
+		http.Error(w, "同名文件夹或文件已存在", 409)
+		return
+	} else if e != nil {
+		http.Error(w, "无法创建文件夹", 400)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"path": p})
+}
+
+func rebuildCopyVerified(source, destination string) error {
+	a, e := os.Open(source)
+	if e != nil {
+		return e
+	}
+	defer a.Close()
+	in, e := a.Stat()
+	if e != nil || !in.Mode().IsRegular() {
+		return errors.New("原文件不可读")
+	}
+	b, e := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		return errors.New("目标已存在或不可写，未覆盖")
+	}
+	verified := false
+	defer func() {
+		if !verified {
+			_ = os.Remove(destination)
+		}
+	}()
+	sourceHash := sha256.New()
+	n, e := io.Copy(io.MultiWriter(b, sourceHash), a)
+	closeErr := b.Close()
+	if e != nil || closeErr != nil || n != in.Size() {
+		return errors.New("复制未完成，未保留半成品")
+	}
+	c, e := os.Open(destination)
+	if e != nil {
+		return errors.New("无法校验复制件")
+	}
+	destHash := sha256.New()
+	m, e := io.Copy(destHash, c)
+	closeErr = c.Close()
+	if e != nil || closeErr != nil || m != n || !bytes.Equal(sourceHash.Sum(nil), destHash.Sum(nil)) {
+		return errors.New("复制件校验未通过")
+	}
+	verified = true
+	return nil
+}
+
+func rebuildMoveVerified(source, destination string) error {
+	start, e := os.Lstat(source)
+	if e != nil || !start.Mode().IsRegular() {
+		return errors.New("来源不可读取")
+	}
+	if e = rebuildCopyVerified(source, destination); e != nil {
+		return e
+	}
+	sum := func(path string) ([]byte, error) {
+		f, e := os.Open(path)
+		if e != nil {
+			return nil, e
+		}
+		defer f.Close()
+		out := sha256.New()
+		_, e = io.Copy(out, f)
+		return out.Sum(nil), e
+	}
+	s, e := sum(source)
+	if e != nil {
+		return errors.New("目标已复制，原件未删除")
+	}
+	d, e := sum(destination)
+	if e != nil || !bytes.Equal(s, d) {
+		return errors.New("目标已复制，但校验不符，原件保留")
+	}
+	finish, e := os.Lstat(source)
+	if e != nil || !os.SameFile(start, finish) || !start.ModTime().Equal(finish.ModTime()) || start.Size() != finish.Size() {
+		return errors.New("目标已复制，原件已变化，保留原件")
+	}
+	if e = os.Remove(source); e != nil {
+		return errors.New("目标已复制，原件没能挪走")
+	}
+	return nil
+}

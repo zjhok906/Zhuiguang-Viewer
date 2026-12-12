@@ -1,0 +1,126 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>追光看图 · 经典看图 · 摄影爱好者专业版</title><link rel="icon" type="image/svg+xml" href="logo.svg"><link rel="stylesheet" href="app.css"><script src="app.js" defer></script><script src="shortcuts.js" defer></script><script src="appearance.js" defer></script><script src="collections.js" defer></script></head>
+<body><main id="main"><div id="browser-menubar" class="classic-menubar" aria-label="浏览菜单"><details id="mode-menu"><summary>查看</summary><div class="mode-pop" aria-label="浏览方式"><button data-view-mode="described">缩略图和说明 <kbd>F7</kbd></button><button data-view-mode="thumbs" aria-pressed="true">缩略图 <kbd>F8</kbd></button><button data-view-mode="large-icons">大图标 <kbd>F9</kbd></button><button data-view-mode="small-icons">小图标 <kbd>F10</kbd></button><button data-view-mode="list">列表 <kbd>F11</kbd></button><button data-view-mode="details">详细信息 <kbd>F12</kbd></button></div></details></div><header><div class="brand"><img src="logo.svg" alt="" width="39" height="39"><div><strong>追光看图</strong><small>经典看图 · 摄影爱好者专业版</small></div></div><nav><button id="back" title="后退">‹</button><button id="forward" title="前进">›</button><button id="up" title="上一级">↑</button><button id="home" title="图片文件夹">⌂</button><i></i><button id="grid" aria-pressed="true">缩略图</button><button id="list" aria-pressed="false">详细列表</button><button id="refresh">刷新</button><button id="collections-open">收藏和相册…</button><button id="pick-review-browser" aria-pressed="false" hidden>只看已选</button><button id="pick-copy-browser" hidden>复制入选照片…</button></nav><button id="quit">退出</button></header>
+<div class="pathbar"><label for="path">地址</label><button id="pc">此电脑</button><input id="path" spellcheck="false" autocomplete="off" placeholder="输入本机文件夹路径"><button id="go">转到</button></div>
+<div class="work"><aside id="navigation-pane"><section><h2>文件夹</h2><div id="tree"></div></section><section class="preview"><h2>预览</h2><div id="previewbox"><span id="empty">选一张照片</span><img id="preview" alt="" hidden></div><div id="info"></div></section></aside>
+<div id="folder-splitter" role="separator" aria-label="调整文件夹栏宽度" aria-orientation="vertical" aria-controls="navigation-pane" tabindex="0" title="拖动调整文件夹栏宽度，也可按左右方向键"></div>
+<article><div class="options"><strong id="title">此电脑</strong><label>排序 <select id="sort"><option value="name">名称</option><option value="mod">修改时间</option><option value="size">大小</option><option value="ext">格式</option></select></label><button id="order" title="正序/倒序">↑</button><label class="range">大小 <input id="size" type="range" min="90" max="240" value="142"></label><input id="search" type="search" placeholder="筛选当前文件夹"></div>
+<div id="browser" tabindex="0" aria-label="文件夹与图片"><div id="columns" class="columns" hidden></div><div id="items"></div><div id="notice" hidden></div></div></article></div>
+<footer><span id="status" aria-live="polite">正在打开文件夹…</span><span id="selected"></span><span class="end">本地浏览 · 不改原图</span></footer></main>
+<section id="viewer" aria-label="单张看图" hidden><div id="viewer-menubar" class="classic-menubar" aria-label="单张菜单"></div><div class="bar"><button id="return">‹ 返回</button><button id="prev" aria-label="上一张">‹</button><button id="next" aria-label="下一张">›</button><span id="name"></span><div class="push"></div><button id="decode" hidden>PhotoCraft 渲染</button><button id="rot" title="顺时针旋转 (R)">↷</button><button id="zoom-out" title="缩小 (-)">−</button><button id="zoom-in" title="放大 (+)">＋</button><button id="fit">适合</button><button id="actual">1:1</button><button id="fullscreen">全屏</button><button id="pick-mode" aria-pressed="false" title="开启后按空格标记，再按取消">选照片</button><button id="pick-review-viewer" aria-pressed="false" hidden>只看已选</button><button id="pick-copy-viewer" hidden>复制入选照片…</button></div><div id="canvas"><span id="loading"></span><img id="big" alt="" hidden draggable="false"><span id="view-pick-badge" aria-hidden="true" hidden><span>✓</span><strong>已选</strong></span></div><div class="vinfo"><span id="type"></span><span id="resolution"></span><span id="pick-status" aria-live="polite" hidden></span><span id="zoom" class="end"></span></div></section>
+<div id="context-menu" aria-label="右键菜单" hidden></div>
+<dialog id="batch-dialog" aria-labelledby="batch-title">
+ <form id="batch-form" method="dialog">
+ <h2 id="batch-title"></h2><p id="batch-count"></p>
+ <div id="batch-resize" class="batch-fields" hidden>
+  <label><input name="resize-unit" type="radio" id="batch-use-percent" value="percent" checked> 原始图像百分比</label>
+  <label><input name="resize-unit" type="radio" id="batch-use-pixels" value="pixels"> 大小（像素）</label>
+  <label id="batch-percent-row">百分比 <input id="batch-percent" type="number" min="1" max="400" value="100"> %</label>
+  <div id="batch-pixel-row" hidden><label>宽 <input id="batch-width" type="number" min="1" max="12000" placeholder="如 1200"></label>
+  <label>高 <input id="batch-height" type="number" min="1" max="12000" placeholder="选填"></label>
+  <label><input id="batch-keep" type="checkbox" checked> 保持原始大小比率</label></div>
+ </div>
+ <div id="batch-transfer" class="batch-fields" hidden>
+  <label>现有目标文件夹 <input id="batch-destination" placeholder="例如 E:\照片备份" autocomplete="off" spellcheck="false"></label>
+  <p id="batch-transfer-note" class="batch-note"></p>
+ </div>
+ <div id="batch-rotate" class="batch-fields" hidden>
+  <label>旋转／翻转方式 <select id="batch-transform"><option value="rotate90">顺时针 90°</option><option value="rotate270">逆时针 90°</option><option value="rotate180">旋转 180°</option><option value="flip-horizontal">水平翻转（左右互换）</option><option value="flip-vertical">垂直翻转（上下互换）</option><option value="transpose">主对角线翻转</option><option value="transverse">反对角线翻转</option></select></label>
+  <p class="batch-note">另存为副本。JPEG 需重新编码，不是无损旋转。单图可先用工具栏预览方向，不会改原文件。</p>
+ </div>
+ <div id="batch-export" class="batch-fields" hidden>
+  <label>输出格式 <select id="batch-format"><option value="same">沿用原格式</option><option value="jpg">JPEG</option><option value="png">PNG</option><option value="webp">WebP</option><option value="tif">TIFF</option><option value="bmp">BMP</option></select></label>
+  <label>JPEG 质量 <input id="batch-quality" type="number" min="1" max="100" value="92"></label>
+  <label>输出子文件夹 <input id="batch-output" maxlength="100" autocomplete="off"></label>
+  <p class="batch-note">复原测试：支持 JPG、PNG、有可读合成图的 8 位 RGB/CMYK PSD 转 JPG 或 PNG，保留原尺寸和已记录的打印分辨率（DPI）。另存副本，不覆盖原图；其他格式及色彩配置仍待核验。</p>
+ </div>
+ <div id="batch-rename" class="batch-fields" hidden>
+  <label>命名模板 <input id="batch-pattern" maxlength="150" autocomplete="off" value="照片-###"></label>
+  <label>开始于 <input id="batch-start" type="number" min="0" max="99999999" value="1"></label>
+  <label>名称大小写 <select id="batch-case"><option value="">保持不变</option><option value="upper">大写</option><option value="lower">小写</option></select></label>
+  <p class="batch-note"><code>*</code> 插入原文件名，<code>#</code> 插入编号，多个 # 补零。改名会改变原文件名，但不动图片内容和扩展名。</p>
+ </div>
+ <p id="batch-status" aria-live="polite"></p>
+ <div class="batch-table"><table><thead><tr><th>原文件名</th><th>新文件名</th><th>结果</th></tr></thead><tbody id="batch-rows"></tbody></table></div>
+ <div class="batch-buttons"><button id="batch-preview" type="submit">预览结果</button><button id="batch-run" type="button" disabled>执行</button><button id="batch-close" type="button">关闭</button></div>
+ </form>
+</dialog>
+<dialog id="zoom-dialog" aria-labelledby="zoom-title"><h2 id="zoom-title">缩放为</h2><form id="zoom-form" method="dialog">
+<label>比例 <input type="number" id="zoom-value" min="2" max="1200" required> %</label> <button type="submit">确定</button> <button type="button" id="zoom-cancel">取消</button>
+</form></dialog><dialog id="text-dialog"><h2 id="text-title"></h2><div id="text-body"></div><form method="dialog"><button>关闭</button></form></dialog>
+<dialog id="folder-dialog" aria-labelledby="folder-title"><form id="folder-form" method="dialog">
+<h2 id="folder-title">新建文件夹</h2><p id="folder-parent"></p><label>名称 <input id="folder-name" required maxlength="150" autocomplete="off"></label>
+<p id="folder-status" aria-live="polite"></p><div class="batch-buttons"><button type="submit" id="folder-create">创建</button><button type="button" id="folder-cancel">取消</button></div>
+</form></dialog><dialog id="pick-destination" aria-labelledby="pick-heading">
+<h2 id="pick-heading">复制入选照片</h2>
+<p id="pick-copy-summary" class="batch-note"></p>
+<div class="pick-actions"><button id="pick-drives" type="button">此电脑</button><button id="pick-near" type="button">来源附近</button><button id="pick-parent" type="button" disabled>上一级</button></div>
+<label for="pick-path">目标文件夹</label>
+<div class="pick-path-row"><input id="pick-path" autocomplete="off" spellcheck="false" placeholder="浏览文件夹，或粘贴完整路径"><button id="pick-go" type="button" disabled>前往</button></div>
+<div id="pick-directories" aria-label="文件夹列表"></div>
+<details id="pick-new" hidden><summary>新建文件夹</summary>
+<div class="pick-path-row"><input id="pick-new-name" aria-label="新文件夹名称" maxlength="150" autocomplete="off" placeholder="新文件夹名称"><button id="pick-create" type="button">新建</button></div></details>
+<p id="pick-dest-status" role="status" aria-live="polite"></p>
+<div class="batch-buttons pick-buttons"><button id="pick-cancel" type="button">取消</button><button id="pick-use" type="button" disabled>复制到这里</button></div>
+</dialog><dialog id="shortcut-dialog" aria-labelledby="shortcut-heading">
+<h2 id="shortcut-heading">快捷键设置</h2>
+<p class="batch-note">点击「修改」再按键。新按键替换该项原有按键；点「默认」可恢复全部原有按键。系统或浏览器保留的组合可能无法使用。</p>
+<div id="shortcut-list"></div><p id="shortcut-status" aria-live="polite"></p>
+<div class="batch-buttons"><button id="shortcut-reset" type="button">全部恢复默认</button><button id="shortcut-save" type="button">保存</button><button id="shortcut-cancel" type="button">取消</button></div>
+</dialog>
+<dialog id="about-dialog" aria-labelledby="about-title">
+<div class="about-hero"><img src="logo.svg" width="62" height="62" alt=""><div><h2 id="about-title">追光看图</h2><p>经典看图 · 摄影爱好者专业版</p></div></div>
+<p class="about-version">v0.25 · Windows 免安装试用版</p>
+<section id="about-author" class="about-section" aria-labelledby="about-author-heading">
+<h3 id="about-author-heading">作者介绍</h3>
+<p class="about-byline"><strong>加辉影像</strong><span>摄影与后期工作者</span></p>
+<p class="about-intro">做摄影和后期这些年，我用过不少看图软件，但看图、选片、整理照片时，总有些操作不够顺手。于是我把多年使用中最在意的细节做进了追光看图，想让这些每天都要做的事简单一点。</p>
+<p class="about-contact">业务联系：<a href="mailto:zhang_906@outlook.com">zhang_906@outlook.com</a></p>
+</section>
+<section class="about-section" aria-labelledby="about-features-heading">
+<h3 id="about-features-heading">主要功能</h3>
+<ul class="about-features">
+<li>浏览本地图片，支持 JPG、PNG、WebP、PSD 和多种相机 RAW 格式。</li>
+<li>看大图时按空格标记，选完可再筛一遍，再复制到指定文件夹，原图不动。</li>
+<li>批量改名、调整尺寸和转换格式；目标格式支持时，尽量保留分辨率等照片信息。</li>
+<li>可设置快捷键和外观，也可按需在 Windows 中关联图片格式。</li>
+</ul>
+</section>
+<p class="about-credits">解码组件致谢：PhotoCraft、LibRaw。授权说明随压缩包提供。</p>
+<div class="batch-buttons"><button id="about-close" type="button" autofocus>关闭</button></div>
+</dialog>
+<dialog id="assoc-dialog" aria-labelledby="assoc-title">
+<h2 id="assoc-title">文件关联</h2>
+<p>选择要登记给 Windows 的格式。未点「确定登记」前不会修改。Windows 默认打开方式仍由你在系统设置里确认。</p>
+<p class="assoc-path">当前程序：<strong id="assoc-path"></strong></p>
+<div class="assoc-select"><button id="assoc-common" type="button">选择常用格式</button><button id="assoc-all" type="button">全选</button><button id="assoc-clear" type="button">全不选</button></div>
+<div id="assoc-types"></div>
+<p id="assoc-status" role="status"></p>
+<div class="batch-buttons"><button id="assoc-cancel" type="button">取消</button><button id="assoc-system" type="button">打开 Windows 默认应用</button><button id="assoc-save" type="button">确定登记</button></div>
+</dialog>
+<dialog id="appearance-dialog" aria-labelledby="appearance-heading">
+<form id="appearance-form">
+<h2 id="appearance-heading">外观设置</h2>
+<p class="batch-note">选中即可预览。保存后，下次打开追光看图仍用这个设置。</p>
+<fieldset class="appearance-choices"><legend>颜色模式</legend>
+<label><input type="radio" name="theme" value="system"> <span><strong>跟随系统</strong><small>电脑切换浅色或深色时自动切换</small></span></label>
+<label><input type="radio" name="theme" value="light"> <span><strong>浅色</strong><small>始终使用明亮界面</small></span></label>
+<label><input type="radio" name="theme" value="dark"> <span><strong>深色</strong><small>始终使用深色界面</small></span></label>
+</fieldset>
+<p id="appearance-status" role="status"></p>
+<div class="batch-buttons"><button id="appearance-save" type="submit">保存</button><button id="appearance-cancel" type="button">取消</button></div>
+</form>
+</dialog><dialog id="collections-dialog" aria-labelledby="collections-heading">
+<h2 id="collections-heading">收藏夹和相册</h2>
+<p class="batch-note">收藏夹记住文件夹。相册只保存照片的位置，移出相册不会删照片。空格标记仍是临时的，想保留请手动加入相册。</p>
+<section aria-label="收藏夹">
+<div class="batch-fields"><strong>收藏夹</strong><button id="collections-favorite-add" type="button">收藏当前文件夹</button></div>
+<div id="collections-favorites" class="collections-list"></div>
+</section>
+<section aria-label="相册">
+<form id="collections-form" class="batch-fields"><label for="collections-name">新相册</label><input id="collections-name" required maxlength="60" autocomplete="off"><button id="collections-create" type="submit">新建</button></form>
+<div class="batch-fields"><label for="collections-album">相册</label><select id="collections-album"></select><button id="collections-album-delete" type="button">删除相册…</button></div>
+<div class="batch-fields"><button id="collections-add-selection" type="button">加入当前选中的照片</button><button id="collections-add-marks" type="button">加入空格标记的照片</button></div>
+<div id="collections-photos" class="collections-list"></div>
+</section>
+<p id="collections-status" role="status"></p><div class="batch-buttons"><button id="collections-close" type="button">关闭</button></div>
+</dialog></body></html>

@@ -1,0 +1,14 @@
+# 构建与核对
+
+公开目录 `source/` 是本次修订的程序源码、嵌入的界面和 Go 回归测试。未包含用户照片、个人测试资料、密钥或专用版。
+
+使用 Go **1.24.13**，在 `source/` 中运行：
+
+```bash
+go test -buildvcs=false -count=1 ./...
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-H windowsgui" -o Zhuiguang-Rebuild-Windows-x64.exe .
+```
+
+程序是便携式的。发布包所附部分格式解码器在 `codecs/`，与 EXE 同目录；请同时保留 `授权说明/`。这些是已有独立上游依赖，许可文本随发布包提供。自建 EXE 可配合相应的 Windows 便携发布包；不安装解码组件时，依赖它的特殊格式可能受限。
+
+测试中的私有样本不是构建所需输入。测试未提供可选 RAW 或元数据样本时，会明确跳过相应的样本断言。

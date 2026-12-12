@@ -1,0 +1,202 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/jpeg"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func rebuildInputFormat(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".psd", ".psb", ".psdt", ".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp":
+		return true
+	}
+	return false
+}
+func rebuildFormatFor(format, path string) string {
+	if format != "same" {
+		return format
+	}
+	return restoreFormatForFile(path)
+}
+func rebuildSuffix(format string) string {
+	if format == "jpeg" {
+		return ".jpg"
+	}
+	return "." + format
+}
+func rebuildConvertImage(path, format string, quality int, operation rebuildBatchParams) ([]byte, error) {
+	var im image.Image
+	var x, y int
+	var metadata restoreMetadata
+	var e error
+	if ext := strings.ToLower(filepath.Ext(path)); ext == ".psd" || ext == ".psb" || ext == ".psdt" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() {
+			return nil, errors.New("原图不可读")
+		}
+		im, x, y, _, e = readPSDOriginal(f, st.Size())
+		if e != nil {
+			return nil, e
+		}
+	} else {
+		st, err := os.Lstat(path)
+		if err != nil || !st.Mode().IsRegular() || st.Size() > 256<<20 {
+			return nil, errors.New("原图不可读或太大")
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		cfg, kind, err := image.DecodeConfig(bytes.NewReader(b))
+		if err != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 100_000_000 || kind != "png" && kind != "jpeg" && kind != "bmp" && kind != "tiff" && kind != "webp" {
+			return nil, errors.New("图片格式或大小不支持")
+		}
+		if kind == "png" {
+			var animated bool
+			x, y, animated = readPNGPhysical(b)
+			if animated {
+				return nil, errors.New("不把 PNG 动画自动改为静态")
+			}
+		} else if kind == "jpeg" {
+			x, y = readJPEGDensity(b)
+		} else if kind == "tiff" {
+			var multi bool
+			x, y, multi = tiffDPI(b)
+			if multi {
+				return nil, errors.New("不把多页 TIFF 自动改为单张")
+			}
+		} else if kind == "bmp" {
+			x, y = bmpDPI(b)
+		} else if kind == "webp" {
+			if isWebPAnimated(b) {
+				return nil, errors.New("不把 WebP 动画自动改为静态")
+			}
+			x, y = readWebpDPI(b)
+		}
+		metadata = picMetadata(b, kind)
+		im, _, e = image.Decode(bytes.NewReader(b))
+		if e != nil {
+			return nil, e
+		}
+	}
+	if _, cmyk := im.(*image.CMYK); cmyk {
+		metadata.icc = nil
+	}
+	if metadata.orientation >= 5 && metadata.orientation <= 8 {
+		x, y = y, x
+	}
+	im, metadata, e = normalizeRestoredMetadata(im, metadata)
+	if e != nil {
+		return nil, e
+	}
+	im, e = geometryImage(im, operation)
+	if e != nil {
+		return nil, e
+	}
+	if operation.Op == "rotate" && (operation.Transform == "rotate90" || operation.Transform == "rotate270" || operation.Transform == "transpose" || operation.Transform == "transverse") {
+		x, y = y, x
+	}
+	if format == "jpg" || format == "jpeg" || format == "bmp" {
+		if t, ok := im.(interface{ Opaque() bool }); !ok || !t.Opaque() {
+			rgb := image.NewRGBA(im.Bounds())
+			draw.Draw(rgb, rgb.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+			draw.Draw(rgb, rgb.Bounds(), im, im.Bounds().Min, draw.Over)
+			im = rgb
+		}
+	}
+	if rebuildExtraFormat(format) {
+		return restoreExtraEncode(im, format, x, y, metadata)
+	}
+	var out bytes.Buffer
+	if format == "png" {
+		if e = png.Encode(&out, im); e != nil {
+			return nil, e
+		}
+		return restoreMetadataOutput(pngWithDensity(out.Bytes(), x, y), format, metadata, x, y), nil
+	}
+	if e = jpeg.Encode(&out, im, &jpeg.Options{Quality: quality}); e != nil {
+		return nil, e
+	}
+	return restoreMetadataOutput(withJPEGDensity(out.Bytes(), x, y), format, metadata, x, y), nil
+}
+func readPNGPhysical(b []byte) (int, int, bool) {
+	if len(b) < 33 || string(b[:8]) != "\x89PNG\r\n\x1a\n" {
+		return 0, 0, false
+	}
+	x, y := 0, 0
+	for i := 8; i+12 <= len(b); {
+		n := int(be.Uint32(b[i : i+4]))
+		if n < 0 || n > len(b)-i-12 {
+			break
+		}
+		switch string(b[i+4 : i+8]) {
+		case "pHYs":
+			if n == 9 && b[i+16] == 1 {
+				x = int((uint64(be.Uint32(b[i+8:i+12]))*254 + 5000) / 10000)
+				y = int((uint64(be.Uint32(b[i+12:i+16]))*254 + 5000) / 10000)
+			}
+		case "acTL":
+			return x, y, true
+		case "IDAT":
+			return x, y, false
+		}
+		i += 12 + n
+	}
+	return x, y, false
+}
+func readJPEGDensity(b []byte) (int, int) {
+	if len(b) < 4 || b[0] != 0xff || b[1] != 0xd8 {
+		return 0, 0
+	}
+	for i := 2; i+4 <= len(b) && b[i] == 0xff; {
+		marker := b[i+1]
+		if marker == 0xda || marker == 0xd9 {
+			break
+		}
+		n := int(be.Uint16(b[i+2 : i+4]))
+		if n < 2 || n > len(b)-i-2 {
+			break
+		}
+		if marker == 0xe0 && n >= 16 && string(b[i+4:i+9]) == "JFIF\x00" {
+			x, y := int(be.Uint16(b[i+12:i+14])), int(be.Uint16(b[i+14:i+16]))
+			if b[i+11] == 1 {
+				return x, y
+			}
+			if b[i+11] == 2 {
+				return (x*254 + 50) / 100, (y*254 + 50) / 100
+			}
+		}
+		i += 2 + n
+	}
+	return 0, 0
+}
+func pngWithDensity(b []byte, x, y int) []byte {
+	if x < 1 || y < 1 || x > 65535 || y > 65535 || len(b) < 33 {
+		return b
+	}
+	var c [21]byte
+	be.PutUint32(c[:4], 9)
+	copy(c[4:8], "pHYs")
+	be.PutUint32(c[8:12], uint32((x*10000+127)/254))
+	be.PutUint32(c[12:16], uint32((y*10000+127)/254))
+	c[16] = 1
+	be.PutUint32(c[17:], crc32.ChecksumIEEE(c[4:17]))
+	out := make([]byte, 0, len(b)+len(c))
+	out = append(out, b[:33]...)
+	out = append(out, c[:]...)
+	return append(out, b[33:]...)
+}
