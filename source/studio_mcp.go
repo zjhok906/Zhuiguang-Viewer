@@ -141,7 +141,7 @@ func studioRunMCP(in io.Reader, out io.Writer) {
 			default:
 				p.ProtocolVersion = "2025-11-25"
 			}
-			res["result"] = map[string]any{"protocolVersion": p.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "zhuiguang", "version": "0.27.1"}}
+			res["result"] = map[string]any{"protocolVersion": p.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "zhuiguang", "version": "0.28.0"}}
 		case "tools/list":
 			res["result"] = map[string]any{"tools": tools}
 		case "ping":

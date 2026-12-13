@@ -398,7 +398,7 @@ $('batch-form').onsubmit=async e=>{
  try{
   const p=await batchAPI('plan',params);if(ticket!==batch.serial||!dialog.open)return;
   showRows(p.items);batch.plan={params,token:p.token};$('batch-run').disabled=p.items.every(i=>i.error);
-  $('batch-status').textContent=(batch.op==='rename'?'核对新旧名字后再执行。':'输出到：'+p.output)+(['convert','resize','rotate'].includes(batch.op)?'。复原测试版：PSD、JPG、PNG 互转保留尺寸和可识别的原有 DPI；未承诺高级色彩配置与原元数据。':'');
+  $('batch-status').textContent=(batch.op==='rename'?'核对新旧名字后再执行。':'输出到：'+p.output)+(batch.op==='convert'?'。转换时不主动缩放。NEF 用原始显影，PNG／TIFF 为 16 位，JPG 为 8 位；无法解码会逐项提示，不用预览代替。':['resize','rotate'].includes(batch.op)?'。可识别的 DPI 和色彩配置按输出格式保留。':'');
  }catch(err){if(ticket===batch.serial){$('batch-status').textContent=err.message;$('batch-rows').replaceChildren()}}
 };
 $('batch-run').onclick=async()=>{
