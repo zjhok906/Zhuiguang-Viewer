@@ -54,6 +54,8 @@ type studioSnapshot struct {
 	PageCount                   int    `json:"pageCount"`
 	Name                        string `json:"name"`
 	Assistant                   bool   `json:"assistant"`
+	Grid, Snap                  bool
+	Notice                      string `json:"notice,omitempty"`
 }
 type studioCommand struct {
 	Op, Request, ID, Dir, Name, Format, Mode string
@@ -63,6 +65,7 @@ type studioCommand struct {
 	W, H, Margin, Gap, DX, DY, X, Y, Value   float64
 	DPI, Delta, Page, Copies                 int
 	Reference, Lock, SimpleFill              bool
+	Sizes                                    []studioSizeCount
 }
 type studioReceipt struct {
 	Files  []string `json:"files"`
@@ -351,10 +354,14 @@ func absStudio(x int) int {
 	return x
 }
 func studioRender(ctx context.Context, s studioSnapshot, page, dpi int) (*image.NRGBA, []string, error) {
+	return studioRenderRect(ctx, s, page, dpi, image.Rect(0, 0, studioPX(s.PaperW, dpi), studioPX(s.PaperH, dpi)))
+}
+
+func studioRenderRect(ctx context.Context, s studioSnapshot, page, dpi int, area image.Rectangle) (*image.NRGBA, []string, error) {
 	if page < 0 || page >= studioPageCount(s) {
 		return nil, nil, errors.New("没有这个页面")
 	}
-	p := image.NewNRGBA(image.Rect(0, 0, studioPX(s.PaperW, dpi), studioPX(s.PaperH, dpi)))
+	p := image.NewNRGBA(area)
 	xdraw.Draw(p, p.Bounds(), image.NewUniform(color.White), image.Point{}, xdraw.Src)
 	var issues []string
 	var last string
@@ -371,6 +378,10 @@ func studioRender(ctx context.Context, s studioSnapshot, page, dpi int) (*image.
 		if !studioBound(s, a) {
 			return nil, issues, fmt.Errorf("%s 超出纸面；请调整位置或纸张", a.Name)
 		}
+		rect := studioPixelRect(a.Rect, dpi)
+		if !rect.Overlaps(area) {
+			continue
+		}
 		if last != a.Path || lastAdjust != a.Adjust {
 			im, e = studioLoad(ctx, a, false)
 			if e != nil {
@@ -379,7 +390,7 @@ func studioRender(ctx context.Context, s studioSnapshot, page, dpi int) (*image.
 			last = a.Path
 			lastAdjust = a.Adjust
 		}
-		if studioDraw(p, studioPixelRect(a.Rect, dpi), im, a) {
+		if studioDraw(p, rect, im, a) {
 			issues = append(issues, a.Name+"：裁切可能挡住人物")
 		}
 	}
@@ -493,7 +504,21 @@ func validStudioName(n string) bool {
 }
 func (s *studioServer) edit(ctx context.Context, c studioCommand) (studioSnapshot, error) {
 	next := studioClone(s.state)
+	next.Notice = ""
 	switch c.Op {
+	case "guides":
+		switch c.Mode {
+		case "grid":
+			next.Grid = c.Enabled
+		case "snap":
+			next.Snap = c.Enabled
+		default:
+			return next, errors.New("未识别的辅助线设置")
+		}
+	case "size-package":
+		return studioApplyPackage(next, c)
+	case "relink":
+		return studioRelink(ctx, next, c.Dir)
 	case "job-save":
 		if e := studioLibrarySave("job", c.Name, next); e != nil {
 			return next, e
@@ -569,10 +594,10 @@ func (s *studioServer) edit(ctx context.Context, c studioCommand) (studioSnapsho
 			return next, errors.New("本批候选照片均未能专业校正，未改变当前作业")
 		}
 	case "new":
-		preference, assistant := next.Auto, next.Assistant
+		preference, assistant, grid, snap := next.Auto, next.Assistant, next.Grid, next.Snap
 		next = studioNewDefaults()
 		next.Auto = preference
-		next.Assistant = assistant
+		next.Assistant, next.Grid, next.Snap = assistant, grid, snap
 	case "paper":
 		next.PaperW, next.PaperH, next.Margin, next.Gap, next.DPI = c.W, c.H, c.Margin, c.Gap, c.DPI
 		if e := studioPaperCheck(next); e != nil {
@@ -784,6 +809,10 @@ func (s *studioServer) edit(ctx context.Context, c studioCommand) (studioSnapsho
 			a.Page = c.Page - 1
 			a.Rect.X = c.X
 			a.Rect.Y = c.Y
+			if next.Snap && c.Enabled {
+				a.Rect.X = studioSnapCoordinate(c.X, a.W, next.Margin, next.PaperW)
+				a.Rect.Y = studioSnapCoordinate(c.Y, a.H, next.Margin, next.PaperH)
+			}
 			if !studioBound(next, a) {
 				return next, errors.New("超出纸面")
 			}
@@ -841,7 +870,7 @@ func (s *studioServer) handle(w http.ResponseWriter, r *http.Request, which, ori
 		return
 	}
 
-	if which == "api/studio/preview" || which == "api/studio/page" {
+	if which == "api/studio/preview" || which == "api/studio/page" || which == "api/studio/proof" {
 		if r.Method != "GET" {
 			http.Error(w, "只允许读取预览", 405)
 			return
@@ -850,12 +879,44 @@ func (s *studioServer) handle(w http.ResponseWriter, r *http.Request, which, ori
 		var im image.Image
 		var e error
 		var warning []string
-		if which == "api/studio/page" {
+		if which == "api/studio/page" || which == "api/studio/proof" {
 			page, _ := strconv.Atoi(r.URL.Query().Get("p"))
 			s.mu.Lock()
 			z := studioClone(s.state)
 			s.mu.Unlock()
-			im, warning, e = studioRender(r.Context(), z, page, 72)
+			if which == "api/studio/proof" {
+				v, ev := strconv.ParseUint(r.URL.Query().Get("v"), 10, 64)
+				x, ex := strconv.ParseFloat(r.URL.Query().Get("x"), 64)
+				y, ey := strconv.ParseFloat(r.URL.Query().Get("y"), 64)
+				if ev != nil || ex != nil || ey != nil || v != z.Revision {
+					http.Error(w, "请选择当前作业的检查区域", 409)
+					return
+				}
+				im, warning, e = studioProof(r.Context(), z, page, x, y)
+				if e == nil {
+					b := im.Bounds()
+					compact := r.URL.Query().Get("compact") == "1"
+					if compact {
+						rw, rh := min(500, b.Dx()), min(350, b.Dy())
+						sx, sy := b.Min.X+(b.Dx()-rw)/2, b.Min.Y+(b.Dy()-rh)/2
+						b = image.Rect(sx, sy, sx+rw, sy+rh)
+						im = im.(*image.NRGBA).SubImage(b)
+					} else {
+						w.Header().Set("Content-Type", "image/png")
+					}
+					w.Header().Set("Cache-Control", "no-store")
+					w.Header().Set("X-Zhuiguang-Region", fmt.Sprintf("%d,%d,%d,%d", b.Min.X, b.Min.Y, b.Dx(), b.Dy()))
+					w.Header().Set("X-Zhuiguang-Review", strconv.Itoa(len(warning)))
+					if compact {
+						_ = jpeg.Encode(w, im, &jpeg.Options{Quality: 72})
+					} else {
+						_ = (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(w, im)
+					}
+					return
+				}
+			} else {
+				im, warning, e = studioRender(r.Context(), z, page, 72)
+			}
 		} else {
 			a, ok := s.readAsset(r.URL.Query().Get("id"))
 			if !ok {

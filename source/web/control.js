@@ -4,7 +4,7 @@ const by=id=>document.getElementById(id);
 const target=by('editing')?'studio':'viewer';
 const base=location.pathname.replace(/[^/]*$/,'');
 const call=(leaf,body)=>fetch('api/'+leaf,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(async r=>{if(!r.ok)throw Error((await r.text()).trim());return r.json()});
-const alias={replace:'原位替换照片',add:'导入照片',new:'新建修图作业',export:'保存合成图','job-save':'保存作业','job-load':'打开作业','template-save':'保存模板','template-load':'套用模板'};
+const alias={replace:'原位替换照片',relink:'在指定目录找回作业照片',add:'导入照片',new:'新建修图作业',export:'保存合成图','job-save':'保存作业','job-load':'打开作业','template-save':'保存模板','template-load':'套用模板'};
 const uiChannel=new BroadcastChannel('zhuiguang-studio:'+base);
 let enabled=false,exiting=false;
 async function authStatus(){const s=await call('app-status?target='+target); enabled=s.assistant;if(target==='viewer'){const b=by('assistantFull');b.textContent=enabled?'助手控制：开':'助手控制：关';b.setAttribute('aria-pressed',String(enabled));}return s;}

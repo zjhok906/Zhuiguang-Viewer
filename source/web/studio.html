@@ -12,8 +12,8 @@
 <div class="bar"><button id="prev">上一张</button><button id="next">下一张</button><button id="compare" aria-pressed="false">看原色</button><button id="manualAuto">单张自动校色</button><button id="proColor" aria-pressed="false">PhotoCraft 专业校色</button><button id="sample" aria-pressed="false">取灰点</button><button id="group" aria-pressed="false">同光线参考</button></div>
 </section>
 <section id="layout" aria-label="排版" hidden>
-<div class="bar"><button id="pagePrev">上一页</button><span id="pageInfo"></span><button id="pageNext">下一页</button><button id="reflow">重新排整单</button><button id="printPreview">刷新预览</button></div>
-<div id="paperStage"><div id="paper" aria-label="纸面"><img id="sheet" alt="当前合成页"><div id="frameLayer"></div></div></div>
+<div class="bar"><button id="pagePrev">上一页</button><span id="pageInfo"></span><button id="pageNext">下一页</button><button id="reflow">重新排整单</button><button id="printPreview">刷新预览</button><button id="proofOpen">成品像素检查</button></div>
+<div id="paperStage"><div id="paper" aria-label="纸面"><img id="sheet" alt="当前合成页"><div id="guideLayer" aria-hidden="true"></div><div id="frameLayer"></div></div></div>
 <div class="bar"><button id="export">导出 JPG / PNG</button><span>拖动格子调整位置。裁切只影响当前格。</span></div>
 </section>
 <aside aria-label="设置">
@@ -33,16 +33,19 @@
 <div class="pair"><label>宽 <input id="pw" type="number" step="any"></label><label>高 <input id="ph" type="number" step="any"></label></div>
 <div class="pair"><label>边距 <input id="margin" type="number" step="any"></label><label>间距 <input id="gap" type="number" step="any"></label></div>
 <label>分辨率 DPI<input id="dpi" type="number" min="72" max="600"></label><button id="setPaper">应用纸张</button>
+<div class="bar guide-options"><label><input type="checkbox" id="gridGuide"> 显示 10 mm 网格</label><label><input type="checkbox" id="snapGuide"> 拖动时吸附网格</label></div>
 <h2>当前出片格</h2>
 <label>照片尺寸<select id="tilePreset"></select></label><div class="pair"><label>宽 <input id="tw" type="number" step="any"></label><label>高 <input id="th" type="number" step="any"></label></div>
 <button id="setSize">应用尺寸</button><button id="sizeTurn">交换横竖</button>
 <label>裁切<select id="crop"><option value="fill">铺满 · 保护人脸</option><option value="fit">完整显示 · 可能留白</option><option value="manual">手动裁切</option><option value="fill-bg">优先保人 · 尝试小范围补边</option></select></label>
 <label>手动裁切缩放 <input id="cropZoom" type="range" min="1" max="3" step=".05"></label><div id="cropStage"><img id="cropPhoto" alt="拖动取景位置"></div>
 <div class="bar"><button id="resetCrop">恢复完整</button><button id="lockTile">锁定</button><button id="replaceTile" disabled>替换照片</button></div>
-<label>新增同图份数<input id="copies" type="number" min="1" max="100" value="1"></label><button id="duplicate">增加份数</button>
+<label>新增同图份数<input id="copies" type="number" min="1" max="100" value="1"></label><button id="duplicate">增加份数</button> <button id="packageOpen">混合尺寸套装</button>
 </div>
 </aside>
 </main>
 <dialog id="addDialog"><form id="addForm"><h2 id="addHeading">添加本机照片</h2><label>图片目录 <input id="dir" placeholder="输入本机目录路径"></label><button id="browse" type="button">打开目录</button><div id="filerows"></div><label>或粘贴完整文件路径（每行一个） <textarea id="paths" rows="4"></textarea></label><div class="bar"><button type="submit" id="addSubmit">添加选中照片</button><button type="button" data-close="addDialog">取消</button></div></form></dialog>
 <dialog id="exportDialog"><form id="exportForm"><h2>保存合成图</h2><label>保存到已有目录<input id="exportDir" required></label><label>文件名前缀<input id="exportName" value="追光出片" required></label><label>格式 <select id="format"><option value="jpeg">JPEG</option><option value="png">PNG</option></select></label><label><input type="checkbox" id="current">只导出当前页</label><div class="bar"><button type="submit">开始导出</button><button type="button" data-close="exportDialog">取消</button></div><pre id="receipt"></pre></form></dialog>
-<dialog id="archiveDialog"><h2>作业与模板</h2><p>作业保存照片与调整。模板只保存纸张和空格位置，不带照片。</p><label>名称 <input id="archiveName" type="text" maxlength="50"></label><div class="bar"><button id="saveJob">保存当前作业</button><button id="saveTemplate">保存为空格模板</button></div><label>已保存作业 <select id="recentJobs"></select></label><button id="loadJob">打开作业</button><label>已保存模板 <select id="recentTemplates"></select></label><button id="loadTemplate">套到当前选片</button><button data-close="archiveDialog">关闭</button></dialog></body></html>
+<dialog id="archiveDialog"><h2>作业与模板</h2><p>作业保存照片与调整。模板只保存纸张和空格位置，不带照片。</p><label>名称 <input id="archiveName" type="text" maxlength="50"></label><div class="bar"><button id="saveJob">保存当前作业</button><button id="saveTemplate">保存为空格模板</button></div><label>已保存作业 <select id="recentJobs"></select></label><button id="loadJob">打开作业</button><label>已保存模板 <select id="recentTemplates"></select></label><button id="loadTemplate">套到当前选片</button><h3>原图移动后找回</h3><label>新的照片目录<input id="relinkDir" placeholder="输入本机目录，包含子目录"></label><button id="relinkRun">批量找回失联照片</button><p id="relinkNote" role="status"></p><button data-close="archiveDialog">关闭</button></dialog>
+<dialog id="packageDialog"><form id="packageForm"><h2>一张照片，多种尺寸</h2><p>应用后，当前格计入第一行份数，其余自动分页。保留照片和校色，原图不动。</p><label>快速组合 <select id="packagePreset"><option value="common">两张 4×6 + 一张 5×7 英寸</option><option value="mixed">一张 3.5×5 + 一张 4×6 + 一张 5×7 英寸</option><option value="custom">自定义尺寸</option></select></label><div id="packageRows"></div><div class="bar"><button id="packageMore" type="button">增加一组尺寸</button><button id="packageApply" type="submit">应用到当前照片</button><button type="button" data-close="packageDialog">取消</button></div></form></dialog>
+<dialog id="proofDialog"><h2>成品像素检查</h2><p>点击小图选择检查区域。大图按导出设置渲染，不是把小图放大；JPEG 压缩效果以实际导出为准。</p><div class="proof-tools"><input type="image" id="proofMap" alt="在全页图上选择检查区域"><div><label>横向位置 <input type="range" id="proofX" min="0" max="100" value="50"></label><label>纵向位置 <input type="range" id="proofY" min="0" max="100" value="50"></label><label><input type="checkbox" id="proofOne" checked> 原尺寸（可滚动）</label><p id="proofInfo" role="status"></p></div></div><div id="proofStage"><img id="proofPhoto" alt="所选区域的成品像素" hidden></div><button data-close="proofDialog">关闭</button></dialog></body></html>

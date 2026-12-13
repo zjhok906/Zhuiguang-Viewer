@@ -1,0 +1,57 @@
+name: Windows release verification
+on:
+  push:
+    branches: [qa/v0.27.1]
+permissions:
+  contents: read
+jobs:
+  windows-native:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: source
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.13'
+          cache-dependency-path: source/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare isolated executable and test images
+        run: |
+          $ErrorActionPreference='Stop'
+          $previous="$env:RUNNER_TEMP/baseline.zip"
+          Invoke-WebRequest 'https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.27.0/-v0.27.0-Windows-x64.zip' -OutFile $previous
+          if((Get-FileHash $previous).Hash -ne 'ABA9AB41A9CA91E5D29D6C5B42119F64B2DFD1CD7791D6EFF27F360B14C29D33'){throw 'Baseline checksum mismatch'}
+          New-Item -ItemType Directory -Force -Path build/win | Out-Null
+          Expand-Archive $previous -DestinationPath build/win
+          $env:GOOS='windows';$env:GOARCH='amd64';$env:CGO_ENABLED='0'
+          go build -buildvcs=false -trimpath -ldflags='-H windowsgui -s -w' -o "build/win/追光看图.exe" .
+          if($LASTEXITCODE -ne 0){throw 'Build failed'}
+          (Get-FileHash "build/win/追光看图.exe").Hash
+          New-Item -ItemType Directory -Force -Path samples | Out-Null
+          Invoke-WebRequest 'https://images-assets.nasa.gov/image/iss069e003192/iss069e003192~medium.jpg' -OutFile samples/sample.jpg
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          if($LASTEXITCODE -ne 0){throw 'Playwright setup failed'}
+      - name: Run real Windows Edge and MCP tests
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:ZG_TEST_EDGE="${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if(-not (Test-Path $env:ZG_TEST_EDGE)){throw 'Edge unavailable'}
+          $env:ZG_TEST_PHOTOCRAFT='bundled'
+          foreach($f in @('qa-workflow.cjs','qa-replace.cjs','qa-control.cjs','qa-studio.cjs','qa-model.cjs','qa-buttons.cjs','qa-menus.cjs')){
+            Write-Output "RUN $f"
+            node $f samples/sample.jpg
+            if($LASTEXITCODE -ne 0){throw "FAILED $f"}
+          }
+          Write-Output WINDOWS_NATIVE_BROWSER_AND_CONTROL_PASS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-zhuiguang-windows-exe
+          path: source/build/win/追光看图.exe
+          if-no-files-found: error
+          retention-days: 5

@@ -19,7 +19,7 @@ type studioApproval struct {
 
 func studioNeedsApproval(op string) bool {
 	switch op {
-	case "new", "add", "replace", "export", "job-load", "job-save", "template-save", "template-load":
+	case "new", "add", "replace", "relink", "export", "job-load", "job-save", "template-save", "template-load":
 		return true
 	}
 	return false
