@@ -79,12 +79,18 @@ jobs:
           Push-Location "$env:ZG_STAGE/LibRaw-$commit"
           try {
             New-Item -ItemType Directory -Force -Path bin,lib,object | Out-Null
+            $make=Get-Content -LiteralPath Makefile.msvc -Raw
+            if([regex]::Matches($make,'(?m)^(COPT=.*) /MD ').Count -ne 1){throw 'Unexpected upstream C runtime flags'}
+            $make=[regex]::Replace($make,'(?m)^(COPT=.*) /MD ','$1 /MT ')
+            Set-Content -LiteralPath Makefile.msvc -Value $make -Encoding ascii -NoNewline
             nmake /nologo /f Makefile.msvc 'bin\dcraw_emu.exe'
             if($LASTEXITCODE -ne 0){throw 'LibRaw native compilation failed'}
             Copy-Item -LiteralPath 'bin/dcraw_emu.exe','bin/libraw.dll' -Destination $env:ZG_CODEC -Force
             Copy-Item -LiteralPath 'bin/dcraw_emu.exe','bin/libraw.dll' -Destination "$env:ZG_STAGE/proof"
             dumpbin /dependents bin/dcraw_emu.exe > "$env:ZG_STAGE/proof/exe-dependents.txt"
             dumpbin /dependents bin/libraw.dll > "$env:ZG_STAGE/proof/dll-dependents.txt"
+            $links=Get-Content "$env:ZG_STAGE/proof/*-dependents.txt" -Raw
+            if(($links -join ' ') -match '(?i)msvcp\d+\.dll|vcruntime\d+.*\.dll'){throw 'Portable build unexpectedly depends on VC++ package'}
           } finally { Pop-Location }
           Get-FileHash "$env:ZG_CODEC/dcraw_emu.exe","$env:ZG_CODEC/libraw.dll" | Select-Object Algorithm,Hash,@{n='Name';e={Split-Path $_.Path -Leaf}} | ConvertTo-Json | Set-Content "$env:ZG_STAGE/proof/libraw-hashes.json"
       - name: Test exact native snapshot binary
