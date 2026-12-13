@@ -13,6 +13,15 @@ const native=process.platform==='win32';
 const exe=launcher||native?path.resolve('build/win/追光看图.exe'):path.resolve('build/zhuiguang');
 if(launcher)env.ZHUIGUANG_REBUILD_CONFIG=winpath(env.ZHUIGUANG_REBUILD_CONFIG);
 const disk=p=>launcher?winpath(p):p;
+function sameDiskFolder(a,b){
+ if(a===b)return true;
+ if(!native||!a||!b)return false;
+ try{
+  const x=fs.statSync(a,{bigint:true}),y=fs.statSync(b,{bigint:true});
+  return x.isDirectory()&&y.isDirectory()&&x.ino>0n&&x.dev===y.dev&&x.ino===y.ino;
+ }catch{return false}
+}
+
 const cmd=['--serve','--folder',disk(home),...(cli&&!launcher&&!native?['--photocraft',cli]:[])];
 const proc=spawn(launcher||exe,launcher?[exe,...cmd]:cmd,{env});
 let browser,main,studio;
@@ -86,14 +95,14 @@ async function changing(p,action,label){
  await click(main,'#pick-mode');await main.keyboard.press('Space');await text(main,'#pick-status','已选 1 张');
  await click(main,'#pick-review-viewer');await click(main,'#pick-review-viewer');
  await click(main,'#pick-copy-viewer');
- await click(main,'#pick-near');await wait(async()=>await main.locator('#pick-path').inputValue()===disk(dir),'near');
+ await click(main,'#pick-near');await wait(async()=>sameDiskFolder(await main.locator('#pick-path').inputValue(),disk(dir)),'near');
  await click(main,'#pick-drives');await click(main,'#pick-cancel');
  await click(main,'#return');
  await click(main,'#pick-review-browser');await click(main,'#pick-review-browser');
  await click(main,'#pick-copy-browser');await fill(main,'#pick-path',disk(dest));await click(main,'#pick-go');
  await open(main,'#pick-new');await click(main,'#pick-new summary');await fill(main,'#pick-new-name','选片去处');
- await click(main,'#pick-create');await wait(async()=>await main.locator('#pick-path').inputValue()===disk(path.join(dest,'选片去处')),'new folder');
- await click(main,'#pick-parent');await wait(async()=>await main.locator('#pick-path').inputValue()===disk(dest),'copy parent');
+ await click(main,'#pick-create');await wait(async()=>sameDiskFolder(await main.locator('#pick-path').inputValue(),disk(path.join(dest,'选片去处'))),'new folder');
+ await click(main,'#pick-parent');await wait(async()=>sameDiskFolder(await main.locator('#pick-path').inputValue(),disk(dest)),'copy parent');
  await click(main,'#pick-directories button');await click(main,'#pick-use');await text(main,'#pick-dest-status','已复制 1 张');
  assert.deepEqual(fs.readFileSync(path.join(dest,'选片去处','A.jpg')),fs.readFileSync(fixture));
  await click(main,'#pick-cancel');
