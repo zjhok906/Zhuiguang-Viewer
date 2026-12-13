@@ -170,12 +170,20 @@ func (state *rebuildBatchState) handle(w http.ResponseWriter, r *http.Request, o
 			}
 			continue
 		}
+		target := filepath.Join(plan.dst, row.To)
+		if p.Op == "convert" && rebuildRAWBatchInput(path) {
+			if e := writeRebuildRAWBatch(r.Context(), path, target, p.Format, p.Quality); e != nil {
+				row.Error = e.Error()
+			} else {
+				out.OK++
+			}
+			continue
+		}
 		data, e := rebuildConvertImage(path, rebuildFormatFor(p.Format, row.From), p.Quality, p)
 		if e != nil {
 			row.Error = e.Error()
 			continue
 		}
-		target := filepath.Join(plan.dst, row.To)
 		f, e := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if e != nil {
 			row.Error = "目标已存在或不可写，未覆盖"
@@ -226,12 +234,24 @@ func newRebuildBatchPlan(p rebuildBatchParams) (rebuildBatchPlan, error) {
 	}
 	for index, n := range p.Names {
 		row := rebuildBatchItem{From: n}
-		if !safeLeaf(n) || (p.Op != "copy" && p.Op != "move" && p.Op != "rename" && !rebuildInputFormat(n)) || seen[strings.ToLower(n)] {
+		if !safeLeaf(n) || (p.Op != "copy" && p.Op != "move" && p.Op != "rename" && !rebuildInputFormat(n) && !rebuildRAWBatchInput(n)) || seen[strings.ToLower(n)] {
 			row.Error = "文件名不合法、重复或格式暂不支持"
 			out.items = append(out.items, row)
 			continue
 		}
 		seen[strings.ToLower(n)] = true
+		if rebuildRAWBatchInput(n) && p.Op != "copy" && p.Op != "move" && p.Op != "rename" {
+			switch {
+			case p.Op != "convert" || !rebuildRAWBatchFormat(p.Format):
+				row.Error = "NEF 请用批量转换（Ctrl+F），输出选择 JPG、PNG 或 TIFF"
+			case rawRebuildHelper() == "":
+				row.Error = "缺少经校验的 RAW 显影组件，未使用预览图"
+			}
+			if row.Error != "" {
+				out.items = append(out.items, row)
+				continue
+			}
+		}
 		st, e := os.Lstat(filepath.Join(dir, n))
 		if e != nil || !st.Mode().IsRegular() {
 			row.Error = "原图不可读"

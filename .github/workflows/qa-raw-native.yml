@@ -1,0 +1,120 @@
+name: Windows RAW candidate verification
+on:
+  push:
+    branches: [qa/raw-candidate-dec13]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: source
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.13'
+          cache-dependency-path: source/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify stock decoder and sample inputs
+        run: |
+          $ErrorActionPreference='Stop'
+          $stage=Join-Path $env:RUNNER_TEMP 'zguang'
+          New-Item -ItemType Directory -Force -Path $stage,"$stage/samples","$stage/proof" | Out-Null
+          Invoke-WebRequest 'https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.27.1/Zhuiguang-v0.27.1-Windows-x64.zip' -OutFile "$stage/baseline.zip"
+          if((Get-FileHash "$stage/baseline.zip").Hash -ne '9fd4d57c989ba3d91dd88e428f5850f6fea7021693a6be0bd2277736980f587a'){throw 'Baseline checksum mismatch'}
+          Expand-Archive "$stage/baseline.zip" -DestinationPath "$stage/base"
+          $exe=@(Get-ChildItem "$stage/base" -Recurse -File -Filter '追光看图.exe')
+          if($exe.Count -ne 1){throw 'Expected one main executable'}
+          $raw=Join-Path $exe[0].DirectoryName 'codecs/raw'
+          if((Get-FileHash "$raw/dcraw_emu.exe").Hash -ne '86f27d677339a440aba61d5de793a21e2e4fa2dde9c3edc8306d20bac5ace2c9'){throw 'Stable EXE checksum mismatch'}
+          if((Get-FileHash "$raw/libraw.dll").Hash -ne '2c4df36d9011267fd3ffd5c23e80d69d5f42c3d503f03ac02448f5c8a7fe0fa2'){throw 'Stable DLL checksum mismatch'}
+          "ZG_STAGE=$stage" >> $env:GITHUB_ENV
+          "ZG_APP=$($exe[0].FullName)" >> $env:GITHUB_ENV
+          "ZG_CODEC=$raw" >> $env:GITHUB_ENV
+          $samples=@{
+            '6617'='c13a8675294456b9c979e6c1e556951654f35377b2870af2874bfb556f21ce40'
+            '6616'='82df041542b8d328738443bb5ff3373b396e406ecc8cbe7dc3b35252790c53e7'
+            '6618'='ea8b093cd11c946c5eeb501b775859e8e617ce1d79577abc41b233c339e4004c'
+          }
+          foreach($id in $samples.Keys){
+            $file="$stage/samples/$id.NEF"
+            Invoke-WebRequest "https://raw.pixls.us/getfile.php/$id/nice/Nikon%20-%20Z%208%20-%208bit%208bit%20compressed%20%283%3A2%29.NEF" -OutFile $file
+            if((Get-FileHash $file).Hash -ne $samples[$id]){throw "Nikon fixture checksum mismatch: $id"}
+          }
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          if($LASTEXITCODE -ne 0){throw 'Playwright setup failed'}
+      - name: Verify stock helper path and safe failures
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:CGO_ENABLED='0'
+          go test -buildvcs=false -count=1 .
+          if($LASTEXITCODE -ne 0){throw 'Native Go tests failed'}
+          go build -buildvcs=false -trimpath -ldflags='-H windowsgui -s -w' -o $env:ZG_APP .
+          if($LASTEXITCODE -ne 0){throw 'Stable candidate build failed'}
+          $edge="${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if(-not(Test-Path -LiteralPath $edge)){throw 'Windows Edge unavailable'}
+          $env:ZG_RAW_QA_SCREENSHOT="$env:ZG_STAGE/proof/raw-stable.png"
+          node qa-raw-batch.cjs $env:ZG_APP "$env:ZG_STAGE/samples" $edge stable
+          if($LASTEXITCODE -ne 0){throw 'Stable native RAW browser QA failed'}
+      - name: Compile pinned LibRaw snapshot for x64
+        run: |
+          $ErrorActionPreference='Stop'
+          $commit='4d9bd21acdf328c23479d71417e74c61def00040'
+          $archive="$env:ZG_STAGE/libraw.tar.gz"
+          Invoke-WebRequest "https://codeload.github.com/LibRaw/LibRaw/tar.gz/$commit" -OutFile $archive
+          if((Get-FileHash $archive).Hash -ne '615b43ed5ace1fbd937782eda30c11135aa9e29f7eecf88aee928a0cd01a0a22'){throw 'LibRaw source mismatch'}
+          tar -xf $archive -C $env:ZG_STAGE
+          if($LASTEXITCODE -ne 0){throw 'LibRaw extract failed'}
+          $vswhere="${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs= & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if($LASTEXITCODE -ne 0 -or -not $vs){throw 'MSVC not found'}
+          Import-Module "$vs/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Push-Location "$env:ZG_STAGE/LibRaw-$commit"
+          try {
+            New-Item -ItemType Directory -Force -Path bin,lib,object | Out-Null
+            nmake /nologo /f Makefile.msvc 'bin\dcraw_emu.exe'
+            if($LASTEXITCODE -ne 0){throw 'LibRaw native compilation failed'}
+            Copy-Item -LiteralPath 'bin/dcraw_emu.exe','bin/libraw.dll' -Destination $env:ZG_CODEC -Force
+            Copy-Item -LiteralPath 'bin/dcraw_emu.exe','bin/libraw.dll' -Destination "$env:ZG_STAGE/proof"
+            dumpbin /dependents bin/dcraw_emu.exe > "$env:ZG_STAGE/proof/exe-dependents.txt"
+            dumpbin /dependents bin/libraw.dll > "$env:ZG_STAGE/proof/dll-dependents.txt"
+          } finally { Pop-Location }
+          Get-FileHash "$env:ZG_CODEC/dcraw_emu.exe","$env:ZG_CODEC/libraw.dll" | Select-Object Algorithm,Hash,@{n='Name';e={Split-Path $_.Path -Leaf}} | ConvertTo-Json | Set-Content "$env:ZG_STAGE/proof/libraw-hashes.json"
+      - name: Test exact native snapshot binary
+        run: |
+          $ErrorActionPreference='Stop'
+          $target='rebuild_raw.go'
+          $s=Get-Content -LiteralPath $target -Raw
+          $replacements=@{
+            '86f27d677339a440aba61d5de793a21e2e4fa2dde9c3edc8306d20bac5ace2c9'='dcraw_emu.exe'
+            '2c4df36d9011267fd3ffd5c23e80d69d5f42c3d503f03ac02448f5c8a7fe0fa2'='libraw.dll'
+          }
+          foreach($old in $replacements.Keys){
+            if([regex]::Matches($s,$old).Count -ne 1){throw "Unexpected old pin occurrence: $old"}
+            $new=(Get-FileHash (Join-Path $env:ZG_CODEC $replacements[$old])).Hash.ToLowerInvariant()
+            $s=$s.Replace($old,$new)
+          }
+          Set-Content -LiteralPath $target -Value $s -Encoding utf8NoBOM -NoNewline
+          Copy-Item -LiteralPath $target -Destination "$env:ZG_STAGE/proof"
+          $env:CGO_ENABLED='0'
+          go build -buildvcs=false -trimpath -ldflags='-H windowsgui -s -w' -o $env:ZG_APP .
+          if($LASTEXITCODE -ne 0){throw 'Native candidate app build failed'}
+          $edge="${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          $env:ZG_RAW_QA_SCREENSHOT="$env:ZG_STAGE/proof/raw-snapshot.png"
+          node qa-raw-batch.cjs $env:ZG_APP "$env:ZG_STAGE/samples" $edge snapshot
+          if($LASTEXITCODE -ne 0){throw 'Snapshot native RAW browser QA failed'}
+          Copy-Item -LiteralPath $env:ZG_APP -Destination "$env:ZG_STAGE/proof"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-raw-candidate-proof
+          path: ${{ runner.temp }}/zguang/proof/
+          if-no-files-found: warn
+          retention-days: 5
