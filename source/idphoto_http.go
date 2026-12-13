@@ -11,18 +11,18 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 )
 
 // This page and its image requests stay on the app's random-token localhost origin.
 //
-//go:embed web/idphoto.html web/idphoto.css web/idphoto.js
+//go:embed web/idphoto.html web/idphoto.css web/idphoto.js web/id-matte-worker.js
 var idWeb embed.FS
 var idRenderSlots = make(chan struct{}, 2)
 var idMaxBytes int64 = 28 << 20
@@ -91,7 +91,7 @@ func idScale(im image.Image, r image.Rectangle, w, h int) *image.NRGBA {
 	xdraw.CatmullRom.Scale(d, d.Bounds(), im, r, draw.Src, nil)
 	return d
 }
-func idRender(r *http.Request, im image.Image) ([]byte, string, error) {
+func idRender(r *http.Request, im image.Image, mask *image.Gray) ([]byte, string, error) {
 	q := r.URL.Query()
 	p := idPresetByID(q.Get("id"))
 	mode := q.Get("kind")
@@ -162,7 +162,27 @@ func idRender(r *http.Request, im image.Image) ([]byte, string, error) {
 		}
 	}
 
+	if mask != nil {
+		if r.URL.Query().Get("background") == "transparent" && mode != "photo" {
+			return errMsg("透明底只用于单张 PNG；整版请选底色")
+		}
+		mh, mw := float64(mask.Bounds().Dy()), float64(mask.Bounds().Dx())
+		// Input resize is capped and rounded to 32-pixel blocks; allow that rounding, not a rotated mask.
+		if math.Abs(mw-mh*float64(src.Dx())/float64(src.Dy())) > 64 {
+			return errMsg("抠图比例与原照不匹配，请重试")
+		}
+		toned := idScale(output, output.Bounds(), pixW, pixH)
+		mounted, e := idApplyMatter(toned, src, c, mask, q.Get("background"))
+		if e != nil {
+			return errMsg(e.Error())
+		}
+		output = mounted
+	}
 	if mode == "photo" {
+		if mask != nil && q.Get("background") == "transparent" {
+			data, e := studioBytes(output, "png", dpi)
+			return data, "证件照-透明底.png", e
+		}
 		data, e := studioBytes(output, "jpeg", dpi)
 		return data, "证件照-单张.jpg", e
 	}
@@ -196,13 +216,20 @@ func idRender(r *http.Request, im image.Image) ([]byte, string, error) {
 	return data, "证件照-排版.jpg", e
 }
 func serveIDPhoto(w http.ResponseWriter, r *http.Request, q, origin string) bool {
+	if serveIDMatteAsset(w, r, q) {
+		return true
+	}
+	if q == "idphoto.html" || q == "id-matte-worker.js" {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
+	}
+
 	switch q {
-	case "idphoto.html", "idphoto.js", "idphoto.css":
+	case "idphoto.html", "idphoto.js", "idphoto.css", "id-matte-worker.js":
 		if r.Method != "GET" && r.Method != "HEAD" {
 			http.Error(w, "只支持读取", 405)
 			return true
 		}
-		t := map[string]string{"idphoto.html": "text/html; charset=utf-8", "idphoto.js": "text/javascript; charset=utf-8", "idphoto.css": "text/css; charset=utf-8"}[q]
+		t := map[string]string{"idphoto.html": "text/html; charset=utf-8", "idphoto.js": "text/javascript; charset=utf-8", "idphoto.css": "text/css; charset=utf-8", "id-matte-worker.js": "text/javascript; charset=utf-8"}[q]
 		w.Header().Set("Content-Type", t)
 		b, e := idWeb.ReadFile("web/" + q)
 		if e != nil {
@@ -234,9 +261,9 @@ func serveIDPhoto(w http.ResponseWriter, r *http.Request, q, origin string) bool
 			http.Error(w, "证件照工具忙，请稍后重试", 429)
 			return true
 		}
-		b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, idMaxBytes))
+		b, mask, e := idReadExportBody(w, r, q == "api/id-photo/export")
 		if e != nil {
-			http.Error(w, "文件太大或读取失败：最多 28 MiB", 413)
+			http.Error(w, e.Error(), 422)
 			return true
 		}
 		im, k, e := idReadSource(r.Context(), b)
@@ -249,12 +276,16 @@ func serveIDPhoto(w http.ResponseWriter, r *http.Request, q, origin string) bool
 			_ = json.NewEncoder(w).Encode(idAnalyze(im, k, len(b)))
 			return true
 		}
-		data, name, e := idRender(r, im)
+		data, name, e := idRender(r, im, mask)
 		if e != nil {
 			http.Error(w, e.Error(), 422)
 			return true
 		}
-		w.Header().Set("Content-Type", "image/jpeg")
+		media := "image/jpeg"
+		if strings.HasSuffix(name, ".png") {
+			media = "image/png"
+		}
+		w.Header().Set("Content-Type", media)
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(name)))
 		_, _ = w.Write(data)
 		return true

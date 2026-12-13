@@ -7,6 +7,68 @@
  const val=k=>Number($(k).value);
  const paper={'4x6':[101.6,152.4],'5x7':[127,177.8],a4:[210,297]};
  let presets=[],templates=[],source=null,bitmap=null,file=null,crop=null,landmarks=null,marked=[],view=null,drag=null,marking=false,guides=true,request=0,busy=false;
+ let matte=null, portrait=null, matteWorker=null, matteBusy=false, matteAvailable=false, compare=false;
+ const matteState=(text='',error=false)=>{$('MatteStatus').textContent=text;$('MatteStatus').dataset.error=String(error)};
+ const useMatte=()=>!!(matte&&!compare);
+ function buildPortrait(){
+  if(!matte||!bitmap){portrait=null;return}
+  const ratio=Math.min(1,1400/Math.max(source.Width,source.Height)), c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(source.Width*ratio));c.height=Math.max(1,Math.round(source.Height*ratio));
+  const cx=c.getContext('2d');cx.drawImage(bitmap,0,0,c.width,c.height);
+  const m=document.createElement('canvas');m.width=matte.w;m.height=matte.h;
+  const mc=m.getContext('2d'),a=new ImageData(m.width,m.height);
+  for(let i=0;i<matte.alpha.length;i++)a.data[4*i+3]=matte.alpha[i];
+  mc.putImageData(a,0,0);cx.globalCompositeOperation='destination-in';cx.drawImage(m,0,0,c.width,c.height);
+  portrait=c;
+ }
+ function paintPhoto(out,box,x,y,w,h){
+  if(!bitmap||!source)return;
+  const active=useMatte()&&portrait, picture=active?portrait:bitmap;
+  if(active){
+   out.fillStyle=$('Background').value==='transparent'?'#d5dae1':$('Background').value;
+   out.fillRect(x,y,w,h);
+   if($('Background').value==='transparent'){
+    out.save();out.beginPath();out.rect(x,y,w,h);out.clip();
+    out.fillStyle='#edf0f3';for(let yy=0;yy<Math.ceil(h/12);yy++)for(let xx=0;xx<Math.ceil(w/12);xx++)if((xx+yy)%2)out.fillRect(x+12*xx,y+12*yy,12,12);
+    out.restore();
+   }
+  }
+  const kx=picture.width/source.Width,ky=picture.height/source.Height;
+  out.drawImage(picture,box.x*kx,box.y*ky,box.w*kx,box.h*ky,x,y,w,h);
+ }
+ function resetMatte(){
+  if(matteBusy){matteWorker?.terminate();matteWorker=null}
+  matte=null;portrait=null;matteBusy=false;compare=false;matteState();
+ }
+ async function matteRun(){
+  if(!bitmap||busy||matteBusy||!matteAvailable)return;
+  if(source.Faces.length>1||(!source.Faces.length&&!landmarks?.Manual)){matteState('请先用单人正脸照，或手动标记头位。',true);return}
+  const v=request,scale=Math.min(512/Math.min(source.Width,source.Height),960/Math.max(source.Width,source.Height));
+  const w=Math.max(32,Math.round(source.Width*scale/32)*32),h=Math.max(32,Math.round(source.Height*scale/32)*32);
+  matteBusy=true;matteState('正在本机分析背景…');render();
+  let timer;
+  try{
+   if(!matteWorker)matteWorker=new Worker('id-matte-worker.js');
+   const worker=matteWorker, c=document.createElement('canvas');c.width=w;c.height=h;
+   const cx=c.getContext('2d',{willReadFrequently:true});cx.drawImage(bitmap,0,0,w,h);
+   const pixels=cx.getImageData(0,0,w,h).data.buffer;
+   const data=await new Promise((ok,no)=>{
+    timer=setTimeout(()=>{worker.terminate();if(matteWorker===worker)matteWorker=null;no(Error('抠图超时，已保留原图。'));},35000);
+    worker.onmessage=e=>{if(e.data.error)no(Error(e.data.error));else ok(e.data)};
+    worker.onerror=()=>{worker.terminate();if(matteWorker===worker)matteWorker=null;no(Error('本机抠图组件未能启动。'));};
+    worker.postMessage({pixels,w,h},[pixels]);
+   });
+   if(v!==request||worker!==matteWorker)return;
+   matte={w:data.w,h:data.h,alpha:new Uint8Array(data.alpha)};
+   compare=false;buildPortrait();matteState('已生成预览，请对照发丝和肩膀。');
+  }catch(e){if(v===request)matteState(e.message,true)}
+  finally{clearTimeout(timer);if(v===request){matteBusy=false;render()}}
+ }
+ function matteBody(){
+  const fd=new FormData(),bytes=new Uint8Array(4+matte.alpha.length),head=new DataView(bytes.buffer);
+  head.setUint16(0,matte.w);head.setUint16(2,matte.h);bytes.set(matte.alpha,4);
+  fd.append('photo',file);fd.append('alpha',new Blob([bytes]),'alpha.bin');return fd;
+ }
  const rawPreset=()=>presets.find(x=>x.ID===$('Preset').value)||presets.find(x=>x.ID==='custom')||{};
  const templateInput=()=>({Name:$('TemplateName').value.trim(),Unit:$('Unit').value,W:val('W'),H:val('H'),DPI:val('DPI'),HeadMin:val('HeadMin'),HeadMax:val('HeadMax'),TopMin:val('TopMin'),TopMax:val('TopMax'),Center:val('Center')});
  const p=()=>({...rawPreset(),...templateInput()});
@@ -81,7 +143,7 @@
   const w=canvas.width,h=canvas.height,s=Math.min(w/source.Width,h/source.Height);
   const x=(w-source.Width*s)/2,y=(h-source.Height*s)/2;view={x,y,s};
   ctx.fillStyle='#161d28';ctx.fillRect(0,0,w,h);
-  ctx.drawImage(bitmap,x,y,source.Width*s,source.Height*s);
+  paintPhoto(ctx,{x:0,y:0,w:source.Width,h:source.Height},x,y,source.Width*s,source.Height*s);
   if(crop&&canFrame()){
    const l=x+crop.x*s,t=y+crop.y*s,cw=crop.w*s,ch=crop.h*s,b=t+ch,r=l+cw;
    ctx.fillStyle='rgba(5,12,23,.67)';
@@ -125,7 +187,7 @@
   if(bitmap&&crop){
    const sample=document.createElement('canvas'),scale=100/Math.max(crop.w,crop.h);
    sample.width=Math.max(1,Math.round(crop.w*scale));sample.height=Math.max(1,Math.round(crop.h*scale));
-   sample.getContext('2d',{alpha:false}).drawImage(bitmap,crop.x,crop.y,crop.w,crop.h,0,0,sample.width,sample.height);
+   paintPhoto(sample.getContext('2d',{alpha:false}),crop,0,0,sample.width,sample.height);
    thumb=sample;
   }
   for(let i=0;i<count;i++){
@@ -146,8 +208,13 @@
   const target=d?d.map(v=>t.Unit==='px'?v:Math.round(v*dpi/25.4)):[Infinity,Infinity];
   const resolution=c&&c.cw>=target[0]&&c.ch>=target[1]&&(!templateError()&&Number.isInteger(dpi)&&dpi>=150&&dpi<=600);
   const capacity=printPreview();
-  $('Single').disabled=!source||!resolution||busy;$('Sheet').disabled=!source||!resolution||!capacity||busy;
+  const transparent=useMatte()&&$('Background').value==='transparent';
+  $('Matte').disabled=!source||!matteAvailable||busy||matteBusy;$('MatteCompare').disabled=!matte||busy||matteBusy;$('MatteRestore').disabled=!matte||busy||matteBusy;
+  $('MatteCompare').textContent=compare?'显示抠图':'显示原图';
+  $('Single').disabled=!source||!resolution||busy||matteBusy;$('Sheet').disabled=!source||!resolution||!capacity||busy||matteBusy||transparent;
+  $('Single').textContent=transparent?'保存透明 PNG':'保存单张';
   $('ExportHint').textContent='可另存单张或合成图。冲印请选择实际尺寸，并关闭“适应页面”。';
+  if(transparent)$('ExportHint').textContent='透明背景只用于单张 PNG；印版请选择底色。';
   if(source&&!resolution)$('ExportHint').textContent='裁切内像素不足或尺寸无效。请放宽裁切、降低尺寸 / DPI，或换照片。';
   checks();preview();
  }
@@ -171,6 +238,7 @@
  canvas.onpointerup=canvas.onpointercancel=()=>{drag=null};
  async function load(f){
   if(!f)return;
+  resetMatte();
   const v=++request;file=null;source=null;if(bitmap)bitmap.close();bitmap=null;landmarks=null;crop=null;marking=false;marked=[];canvas.dataset.mark='false';$('Mark').setAttribute('aria-pressed','false');busy=true;render();msg('正在本机读图、查找人物…');$('FileName').textContent=f.name;
   try{
    if(f.size>28*1024*1024)throw Error('照片超过 28 MiB，请使用较小的原图');
@@ -187,8 +255,9 @@
   const q=new URLSearchParams({id:t.ID,kind,dpi:$('DPI').value,count:$('Count').value,paper:$('Paper').value});
   if(c)for(const [k,value] of Object.entries(c))q.set(k,String(value));
   if(d){q.set('w',String(d[0]));q.set('h',String(d[1]));q.set('unit',t.Unit);if($('Color').checked)q.set('color','1');}
-  busy=true;render();msg('正在生成 JPEG…');
-  try{const r=await fetch(api+'export?'+q,{method:'POST',body:file});if(!r.ok)throw Error((await r.text()).trim());
+  const body=useMatte()?matteBody():file;if(useMatte())q.set('background',$('Background').value);
+  busy=true;render();msg('正在生成成品…');
+  try{const r=await fetch(api+'export?'+q,{method:'POST',body});if(!r.ok)throw Error((await r.text()).trim());
    const data=await r.blob();if(v!==request)return;
    const url=URL.createObjectURL(data),a=document.createElement('a');a.href=url;
    a.download=decodeURIComponent(r.headers.get('content-disposition')?.split("UTF-8''")[1]||'证件照.jpg');document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000);msg('已生成 '+a.download+' · '+(data.size/1024).toFixed(0)+' KB');
@@ -212,15 +281,19 @@
  $('Guides').onclick=()=>{guides=!guides;$('Guides').setAttribute('aria-pressed',String(guides));$('Guides').textContent='参考线：'+(guides?'开':'关');preview()};
  $('Mark').onclick=()=>{marking=!marking;marked=[];canvas.dataset.mark=String(marking);$('Mark').setAttribute('aria-pressed',String(marking));msg(marking?'请先点头顶，再点下巴。':'已取消标记');preview()};
  $('Paper').onchange=$('Count').oninput=$('DPI').oninput=render;
+ $('Background').onchange=()=>{if(matte)compare=false;render()};
+ $('Matte').onclick=matteRun;
+ $('MatteCompare').onclick=()=>{compare=!compare;matteState(compare?'正在对照原图；保存将使用此原背景。':'正在预览抠图。');render()};
+ $('MatteRestore').onclick=()=>{resetMatte();matteState('已恢复原背景。');render()};
  $('Single').onclick=()=>save('photo');$('Sheet').onclick=()=>save('sheet');
  window.zhuiguangIDPhotoUI=(op,a)=>{
-  const state=()=>({app:'id-photo',status:$('Status').textContent,source:source?{width:source.Width,height:source.Height,faces:source.Faces.length}:null,preset:$('Preset').value,template:templateInput(),crop:framed(),paper:$('Paper').value,count:val('Count'),color:$('Color').checked,guides,busy});
+  const state=()=>({app:'id-photo',status:$('Status').textContent,source:source?{width:source.Width,height:source.Height,faces:source.Faces.length}:null,preset:$('Preset').value,template:templateInput(),crop:framed(),paper:$('Paper').value,count:val('Count'),color:$('Color').checked,background:useMatte()?$('Background').value:'original',guides,busy:busy||matteBusy});
   if(op==='state')return state();
   if(op==='preview'){
    if(!source||!bitmap||!crop)throw Error('先在证件照窗口打开照片。');
    const b=document.createElement('canvas'),s=Math.min(1,384/Math.max(crop.w,crop.h));
    b.width=Math.max(1,Math.round(crop.w*s));b.height=Math.max(1,Math.round(crop.h*s));
-   b.getContext('2d',{alpha:false}).drawImage(bitmap,crop.x,crop.y,crop.w,crop.h,0,0,b.width,b.height);
+   paintPhoto(b.getContext('2d',{alpha:false}),crop,0,0,b.width,b.height);
    return {preview:{mimeType:'image/jpeg',data:b.toDataURL('image/jpeg',.78).split(',')[1]}};
   }
   if(!source||busy||!a||typeof a!=='object')throw Error('先打开照片并等当前操作完成。');
@@ -245,6 +318,8 @@
    if(!saved.ok)msg('已加载自带规格；保存的模板读取失败。',true);
    else templates=await saved.json();
    showOptions('custom');applyPreset();render();
+   try{matteAvailable=!!(await fetch(api+'engine/available').then(r=>r.json())).available}catch{}
+   if(!matteAvailable)matteState('此安装包未包含本机抠图组件，可继续裁切和排版。');render();
   }catch(e){msg(e.message,true)}
  })();
 })();

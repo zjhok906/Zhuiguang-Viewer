@@ -32,6 +32,13 @@
    </details>
    <p id="idMetrics" aria-live="polite"></p>
   </div>
+  <details id="idMatteTools">
+   <summary>抠图与换底（可选）</summary>
+   <p class="id-matte-tip">在本机分离人物和背景。对照头发、领口和肩膀后再保存。</p>
+   <label>背景 <select id="idBackground"><option value="#ffffff">白</option><option value="#438edb">蓝</option><option value="#d93946">红</option><option value="transparent">透明（单张 PNG）</option></select></label>
+   <div class="id-line"><button id="idMatte" type="button" disabled>自动抠图</button><button id="idMatteCompare" type="button" disabled>显示原图</button><button id="idMatteRestore" type="button" disabled>恢复原背景</button></div>
+   <p id="idMatteStatus" aria-live="polite"></p>
+  </details>
   <h2>3. 保存成品</h2>
   <p id="idExportHint"></p>
   <div id="idPrint">

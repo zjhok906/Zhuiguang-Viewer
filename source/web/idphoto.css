@@ -24,3 +24,5 @@
 #idStatus[data-error=true], #idMetrics[data-error=true] {color:#ffad9e}
 @media(max-width:800px) { .id-grid{grid-template-columns:1fr} .id-grid aside{padding:0} }
 body:has(.id-grid){min-width:320px;height:auto;display:block}
+
+.id-matte-tip{font-size:.88rem;color:#bccbdd}#idMatteStatus[data-error=true]{color:#ffad9e}
