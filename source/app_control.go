@@ -31,7 +31,7 @@ type appUIJob struct {
 var appControlID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,95}$`)
 
 func validAppCommand(c appUICommand) bool {
-	if (c.Target != "viewer" && c.Target != "studio") || !studioRequest.MatchString(c.Request) {
+	if (c.Target != "viewer" && c.Target != "studio" && c.Target != "id-photo") || !studioRequest.MatchString(c.Request) {
 		return false
 	}
 	switch c.Op {
@@ -46,6 +46,8 @@ func validAppCommand(c appUICommand) bool {
 			return false
 		}
 		return appControlID.MatchString(c.ID)
+	case "photo-crop", "photo-mark":
+		return c.Target == "id-photo" && c.ID == ""
 	case "navigate", "select", "open", "view", "mark", "batch", "context", "window", "preview", "album", "shortcuts", "appearance", "select-photo", "paper-page", "compare", "studio-tab", "collection":
 		return c.ID == ""
 	default:
@@ -162,7 +164,7 @@ func (s *studioServer) serveAppStatus(w http.ResponseWriter, r *http.Request) {
 	if s.uiWindows == nil {
 		s.uiWindows = map[string]time.Time{}
 	}
-	if t == "viewer" || t == "studio" {
+	if t == "viewer" || t == "studio" || t == "id-photo" {
 		s.uiWindows[t] = time.Now()
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"assistant": s.state.Assistant, "revision": s.state.Revision,

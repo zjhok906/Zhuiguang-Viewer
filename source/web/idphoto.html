@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>证件照 · 追光看图</title><link rel="icon" href="logo.svg"><link rel="stylesheet" href="studio.css"><link rel="stylesheet" href="idphoto.css"><script src="idphoto.js" defer></script><script src="control.js" defer></script></head>
+<body>
+<header class="id-header"><div><h1>证件照</h1><small>追光看图 · 工作台</small></div><nav><a href="studio.html">返回修图与排版</a></nav></header>
+<div class="id-grid">
+ <section class="id-main" aria-label="构图预览">
+  <div class="id-step"><h2>1. 选规格和照片</h2><label for="idPreset">照片规格</label><select id="idPreset"></select>
+   <div id="idCustom">
+    <div class="id-line"><label>单位 <select id="idUnit"><option value="mm">毫米</option><option value="px">像素</option></select></label><label>宽 <input id="idW" type="number" step="any" value="33"></label><label>高 <input id="idH" type="number" step="any" value="48"></label></div>
+    <details id="idTemplateDetails"><summary>自定义头位和保存常用模板</summary>
+     <p>头高、留白跟成品用同一单位。留空用默认取景，50% 表示人物居中。</p>
+     <div class="id-line"><label>头高最小 <input id="idHeadMin" type="number" step="any"></label><label>头高最大 <input id="idHeadMax" type="number" step="any"></label><label>头顶留白最小 <input id="idTopMin" type="number" step="any"></label><label>头顶留白最大 <input id="idTopMax" type="number" step="any"></label><label>人物中心 (%) <input id="idCenter" type="number" min="25" max="75" value="50"></label></div>
+     <div class="id-line"><label>模板名 <input type="text" id="idTemplateName" maxlength="50"></label><button id="idSaveTemplate" type="button">保存模板</button><button id="idRemoveTemplate" type="button" disabled>删除所选模板</button></div>
+    </details>
+   </div>
+   <div class="id-line"><button id="idChoose" type="button">打开本机照片</button><input id="idFile" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" hidden><span id="idFileName">JPEG 或 PNG</span></div>
+  </div>
+  <div id="idStage" class="id-stage"><canvas id="idCanvas" width="900" height="580" aria-label="照片和裁切框；也可用右侧滑块微调" hidden></canvas><p id="idEmpty">选一张照片，看看取景和规格是否合适。</p></div>
+  <p class="id-caption">照片只在本机处理。不会覆盖原图。</p>
+ </section>
+ <aside class="id-step" aria-label="取景和导出">
+  <h2>2. 检查构图</h2>
+  <p id="idStatus" role="status" aria-live="polite">等待选图</p>
+  <div id="idControls">
+   <div class="id-line"><button id="idAuto" type="button" disabled>自动取景</button><button id="idReset" type="button" disabled>复原取景</button></div>
+   <details id="idAdjust">
+    <summary>手动微调位置或头位</summary>
+    <label>缩放 <input id="idZoom" type="range" min="1" max="4" step=".01" value="1" disabled></label>
+    <label>左右移动 <input id="idShiftX" type="range" min="0" max="100" step="1" value="50" disabled></label>
+    <label>上下移动 <input id="idShiftY" type="range" min="0" max="100" step="1" value="50" disabled></label>
+    <div class="id-line"><button id="idMark" type="button" aria-pressed="false" disabled>标记头顶和下巴</button><button id="idGuides" type="button" aria-pressed="true">参考线：开</button></div>
+   </details>
+   <p id="idMetrics" aria-live="polite"></p>
+  </div>
+  <h2>3. 保存成品</h2>
+  <p id="idExportHint"></p>
+  <div id="idPrint">
+   <label><input id="idColor" type="checkbox"> 保存时轻量自动校色（可选）</label>
+   <div class="id-line"><label>纸张 <select id="idPaper"><option value="4x6">4×6 英寸</option><option value="5x7">5×7 英寸</option><option value="a4">A4</option></select></label><label>份数 <input id="idCount" type="number" min="1" max="100" value="4"></label><label>DPI <input id="idDPI" type="number" min="150" max="600" value="300"></label></div>
+   <div id="idProof" class="id-proof" aria-label="纸张排版预览"></div>
+  </div>
+  <div class="id-line"><button id="idSingle" type="button" disabled>保存单张</button><button id="idSheet" type="button" disabled>保存排版</button></div>
+ </aside>
+</div>
+</body></html>

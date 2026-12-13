@@ -1,0 +1,83 @@
+name: Windows ID photo verification
+on:
+  push:
+    branches: [qa/id-photo-dec13]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: source
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.13'
+          cache-dependency-path: source/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and prepare isolated test inputs
+        run: |
+          $ErrorActionPreference='Stop'
+          $root="$env:RUNNER_TEMP/zg-idphoto"
+          New-Item -ItemType Directory -Force -Path "$root/proof","$root/samples","build/win" | Out-Null
+          $base="$root/base.zip"
+          Invoke-WebRequest 'https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.27.1/Zhuiguang-v0.27.1-Windows-x64.zip' -OutFile $base
+          if((Get-FileHash $base).Hash -ne '9fd4d57c989ba3d91dd88e428f5850f6fea7021693a6be0bd2277736980f587a'){throw 'Unexpected published ZIP'}
+          Expand-Archive $base -DestinationPath build/win
+          $env:CGO_ENABLED='0'
+          go test -count=1 -buildvcs=false ./...
+          if($LASTEXITCODE -ne 0){throw 'Go tests failed'}
+          go build -buildvcs=false -trimpath -ldflags='-H windowsgui -s -w' -o 'build/win/追光看图.exe' .
+          if($LASTEXITCODE -ne 0){throw 'Windows candidate build failed'}
+          $env:ZG_FIXTURE=(go mod download -json github.com/esimov/pigo@v1.4.6 | ConvertFrom-Json).Dir
+          if($LASTEXITCODE -ne 0 -or !$env:ZG_FIXTURE){throw 'Missing fixture module'}
+          $env:ZG_FIXTURE=Join-Path $env:ZG_FIXTURE 'testdata/sample.jpg'
+          if((Get-FileHash $env:ZG_FIXTURE).Hash -ne '09ee4f7085e1eee6f48d3a2b11791c4c008e2dc0c6b2b2462067104e3030915e'){throw 'Fixture mismatch'}
+          $env:ZG_FIXTURE_DIR="$root/samples"
+          python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+          if($LASTEXITCODE -ne 0){throw 'Pillow setup failed'}
+          @'
+          import os
+          from pathlib import Path
+          from PIL import Image
+          source = Image.open(os.environ['ZG_FIXTURE']).convert('RGB')
+          tile = source.resize((960, 1200), Image.Resampling.LANCZOS)
+          dest = Path(os.environ['ZG_FIXTURE_DIR'])
+          single = Image.new('RGB', (1600, 2300), (225, 228, 235))
+          single.paste(tile, (320, 400))
+          single.save(dest/'single.jpg', quality=94)
+          group = Image.new('RGB', (2800, 2100), (225, 228, 235))
+          group.paste(tile, (300, 360))
+          group.paste(tile, (1550, 460))
+          group.save(dest/'group.jpg', quality=94)
+          '@ | python -
+          if($LASTEXITCODE -ne 0){throw 'Fixture composition failed'}
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          if($LASTEXITCODE -ne 0){throw 'Playwright setup failed'}
+      - name: Run ID photo plus main application regressions
+        run: |
+          $ErrorActionPreference='Stop'
+          $root="$env:RUNNER_TEMP/zg-idphoto"
+          $env:ZG_TEST_EDGE="${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if(-not (Test-Path $env:ZG_TEST_EDGE)){throw 'Windows Edge not available'}
+          $env:ZG_CHROME=$env:ZG_TEST_EDGE
+          $env:ZG_ID_GROUP="$root/samples/group.jpg"
+          $env:ZG_BIN=(Resolve-Path 'build/win/追光看图.exe').Path
+          $env:ZG_TEST_PHOTOCRAFT='bundled'
+          node qa-idphoto.cjs "$root/samples/single.jpg"
+          if($LASTEXITCODE -ne 0){throw 'Certificate workflow failed'}
+          foreach($f in @('qa-workflow.cjs','qa-replace.cjs','qa-control.cjs','qa-studio.cjs','qa-model.cjs','qa-buttons.cjs','qa-menus.cjs')){
+            Write-Output "RUN $f"
+            node $f "$root/samples/single.jpg"
+            if($LASTEXITCODE -ne 0){throw "FAILED $f"}
+          }
+          Get-FileHash $env:ZG_BIN | Format-List

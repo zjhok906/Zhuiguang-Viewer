@@ -659,6 +659,9 @@ func routes(host, key, home string, stop func()) http.Handler {
 			return
 		}
 		q := strings.TrimPrefix(r.URL.Path, base)
+		if serveIDPhoto(w, r, q, origin) {
+			return
+		}
 		if strings.HasPrefix(q, "api/model/") {
 			model.handle(w, r, origin, strings.TrimPrefix(q, "api/model/"))
 			return

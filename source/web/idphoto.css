@@ -1,0 +1,26 @@
+.id-header { align-items:center }
+.id-header a,.idphoto-entry { color:#98c7ff; padding:7px 10px; border:1px solid #49637d; border-radius:5px; text-decoration:none; white-space:nowrap }
+[hidden] {display:none !important}
+.id-grid { display:grid; grid-template-columns:minmax(0, 2fr) minmax(310px, 1fr); gap:18px; padding:18px; align-items:start }
+.id-grid aside { min-width:0 }
+.id-step { margin-bottom:12px }
+.id-step h2 { margin:6px 0 12px }
+.id-step p { white-space:normal; margin:8px 0; min-height:1em }
+.id-step label { margin-top:7px }
+.id-step select { max-width:100% }
+.id-step input[type=number] { max-width:86px }
+.id-step input[type=range] { width:100% }
+.id-line { display:flex; flex-wrap:wrap; gap:8px; align-items:end; margin:7px 0 }
+.id-line button { min-height:34px }
+.id-upload { display:inline-flex; gap:8px; align-items:center }
+.id-upload input { max-width:min(50vw, 320px) }
+.id-stage { background:#161d28; border:1px solid #3e5065; border-radius:8px; width:100%; min-height:180px; display:grid; align-items:center; justify-items:center; overflow:hidden }
+.id-stage canvas { display:block; width:100%; height:auto; touch-action:none; cursor:grab }
+.id-stage canvas[data-mark=true] { cursor:crosshair }
+.id-caption { font-size:.9em; opacity:.8 }
+.id-proof { min-width:90px; height:112px; overflow:hidden; padding:4px; margin:9px 0; display:flex; align-items:center }
+.id-proof-paper {position:relative; box-sizing:border-box; flex-shrink:0; background:#fafafa; border:1px solid #8895a8}
+.id-proof-tile {position:absolute; background:#cae2ff; border:1px dashed #345676; box-sizing:border-box}
+#idStatus[data-error=true], #idMetrics[data-error=true] {color:#ffad9e}
+@media(max-width:800px) { .id-grid{grid-template-columns:1fr} .id-grid aside{padding:0} }
+body:has(.id-grid){min-width:320px;height:auto;display:block}

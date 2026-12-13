@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const by=id=>document.getElementById(id);
-const target=by('editing')?'studio':'viewer';
+const target=by('idCanvas')?'id-photo':by('editing')?'studio':'viewer';
 const base=location.pathname.replace(/[^/]*$/,'');
 const call=(leaf,body)=>fetch('api/'+leaf,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(async r=>{if(!r.ok)throw Error((await r.text()).trim());return r.json()});
 const alias={replace:'原位替换照片',relink:'在指定目录找回作业照片',add:'导入照片',new:'新建修图作业',export:'保存合成图','job-save':'保存作业','job-load':'打开作业','template-save':'保存模板','template-load':'套用模板'};
@@ -49,12 +49,12 @@ function showApproval(title,info){
  });
 }
 function dangerous(k){
- return /^(?:batch-run|pick-use|pick-create|folder-create|assoc-save|collections-album-delete|studio-open|go|home|pc|up|back|forward|pick-go|pick-drives|pick-near|pick-parent|browse|newJob|saveJob|loadJob|saveTemplate|loadTemplate|reflow|group|fullscreen)$/u.test(k);
+ return /^(?:batch-run|pick-use|pick-create|folder-create|assoc-save|collections-album-delete|studio-open|go|home|pc|up|back|forward|pick-go|pick-drives|pick-near|pick-parent|browse|newJob|saveJob|loadJob|saveTemplate|loadTemplate|reflow|group|fullscreen|idChoose|idSingle|idSheet|idSaveTemplate|idRemoveTemplate)$/u.test(k);
 }
 function detail(e){
  const arr=[...document.querySelectorAll('dialog[open]')].filter(m=>m.id!=='assistantModal');
  const m=arr.at(-1);
- const state=target==='viewer'?{directory:st.list?.path,active:v.f?.name||st.active?.name,marked:currentPicks()?.size||0,selection:[...st.picked].slice(0,120)}:window.zhuiguangStudioUI?.('state');
+ const state=target==='viewer'?{directory:st.list?.path,active:v.f?.name||st.active?.name,marked:currentPicks()?.size||0,selection:[...st.picked].slice(0,120)}:target==='id-photo'?window.zhuiguangIDPhotoUI?.('state'):window.zhuiguangStudioUI?.('state');
  return JSON.stringify({action:fieldSummary(e),state,dialog:m?[...m.querySelectorAll('select,input,textarea')].filter(visible).map(fieldSummary):[]},null,2);
 }
 async function interact(c){
@@ -88,7 +88,7 @@ async function interact(c){
   }else e.click();
  }
  await new Promise(r=>setTimeout(r,55));
- return {control:fieldSummary(e),status:by('status')?.textContent,detail:document.querySelector('dialog[open] [role=status]')?.textContent};
+ return {control:fieldSummary(e),status:(by('idStatus')||by('status'))?.textContent,detail:document.querySelector('dialog[open] [role=status]')?.textContent};
 }
 const finite=(n,l,h)=>typeof n==='number'&&Number.isFinite(n)&&n>=l&&n<=h;
 function viewerState(){
@@ -200,7 +200,7 @@ async function perform(job){
  const c=job.command;
  try{
   if(!enabled)throw Error('授权已关闭。');
-  const out=c.op==='controls'?controls():['click','set'].includes(c.op)?await interact(c):target==='viewer'?await viewer(c):await window.zhuiguangStudioUI(c.op,c.value,imagePreview);
+  const out=c.op==='controls'?controls():['click','set'].includes(c.op)?await interact(c):target==='viewer'?await viewer(c):target==='id-photo'?await window.zhuiguangIDPhotoUI(c.op,c.value):await window.zhuiguangStudioUI(c.op,c.value,imagePreview);
   return {ok:true,result:out};
  }catch(e){return {ok:false,error:e.message||String(e)}}
 }
