@@ -54,7 +54,7 @@ func (s *studioServer) bridgeToggle(enabled bool) error {
 }
 func studioMCPAllowed(c studioCommand) bool {
 	switch c.Op {
-	case "step", "tone", "crop", "lock", "place", "paper", "reflow", "auto", "new", "add", "replace", "remove", "color", "pro-color", "pro-batch", "reference-group", "size", "copies", "undo", "job-save", "job-load", "template-save", "template-load", "export":
+	case "step", "tone", "crop", "lock", "place", "paper", "reflow", "auto", "new", "add", "replace", "remove", "color", "pro-color", "pro-batch", "reference-group", "size", "copies", "size-package", "guides", "relink", "undo", "job-save", "job-load", "template-save", "template-load", "export":
 		return true
 	}
 	return false
@@ -141,7 +141,7 @@ func studioRunMCP(in io.Reader, out io.Writer) {
 			default:
 				p.ProtocolVersion = "2025-11-25"
 			}
-			res["result"] = map[string]any{"protocolVersion": p.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "zhuiguang", "version": "0.27.0"}}
+			res["result"] = map[string]any{"protocolVersion": p.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "zhuiguang", "version": "0.27.1"}}
 		case "tools/list":
 			res["result"] = map[string]any{"tools": tools}
 		case "ping":
@@ -215,7 +215,8 @@ func studioFullSchema() map[string]any {
 		props[k] = map[string]any{"type": "boolean"}
 	}
 	props["paths"] = map[string]any{"type": "array", "maxItems": 2000, "items": map[string]string{"type": "string"}}
-	props["op"] = map[string]any{"type": "string", "enum": strings.Fields("step tone crop lock place paper reflow auto new add replace remove color pro-color pro-batch reference-group size copies undo job-save job-load template-save template-load export")}
+	props["sizes"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 12, "items": map[string]any{"type": "object", "required": []string{"w", "h", "count"}, "additionalProperties": false, "properties": map[string]any{"w": map[string]string{"type": "number"}, "h": map[string]string{"type": "number"}, "count": map[string]string{"type": "integer"}}}}
+	props["op"] = map[string]any{"type": "string", "enum": strings.Fields("step tone crop lock place paper reflow auto new add replace remove color pro-color pro-batch reference-group size copies size-package guides relink undo job-save job-load template-save template-load export")}
 	return map[string]any{"type": "object", "required": []string{"op", "expected", "request"}, "properties": props, "additionalProperties": false}
 }
 
@@ -223,6 +224,6 @@ func studioMCPTools() []map[string]any {
 	return []map[string]any{
 		{"name": "zhuiguang_studio_state", "description": "读取本机追光工作台当前照片和排版，须在工作台授权。", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}},
 		{"name": "zhuiguang_window", "description": "操作实时主窗口和修图排版窗口。先读 state 或 controls，按需调用具名操作；未完成请用同一 request 重试。不能执行代码或替用户批准。", "inputSchema": map[string]any{"type": "object", "required": []string{"target", "op", "request"}, "additionalProperties": false, "properties": map[string]any{"target": map[string]any{"type": "string", "enum": []string{"viewer", "studio"}}, "op": map[string]any{"type": "string", "enum": strings.Fields("state controls click set navigate select open view mark batch context window preview album shortcuts appearance select-photo paper-page compare studio-tab collection")}, "request": map[string]any{"type": "string"}, "id": map[string]any{"type": "string"}, "value": map[string]any{}}}},
-		{"name": "zhuiguang_studio_adjust", "description": "操作实时作业。先读 state 的 revision，再传 expected 和唯一 request。纸张/位置/出片尺寸单位毫米；page 从 1 起，export page=0 表示全部。replace 原位换图：指定 id 和单个 paths，或 mode=from-tile 并在 name 传源格 id；add/replace/open/new/export 等须在追光窗口确认，再重试原样请求。", "inputSchema": studioFullSchema()},
+		{"name": "zhuiguang_studio_adjust", "description": "操作实时作业。先读 state 的 revision，再传 expected 和唯一 request。纸张/位置/出片尺寸单位毫米；page 从 1 起，export page=0 表示全部。replace 原位换图：指定 id 和单个 paths，或 mode=from-tile 并在 name 传源格 id；size-package：指定 id 和 sizes [{w,h,count}]；relink：指定 dir，只找回旧作业中失联照片。add/replace/relink/open/new/export 等须在追光窗口确认，再重试原样请求。", "inputSchema": studioFullSchema()},
 	}
 }

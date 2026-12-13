@@ -38,3 +38,19 @@ dialog::backdrop{background:#0008}#filerows{max-height:220px;overflow:auto}#file
 #receipt{white-space:pre-wrap;overflow:auto;max-height:200px}
 
 .frame.can-replace{outline:3px dashed #37a2ed;outline-offset:-4px;background:#3f90e333}
+
+#guideLayer{position:absolute;pointer-events:none;z-index:1;border:1px dashed #0a63bc90;background-image:linear-gradient(to right,#0a63bc65 1px,transparent 1px),linear-gradient(to bottom,#0a63bc65 1px,transparent 1px)}
+#frameLayer{z-index:2}
+.guide-options label,.proof-tools label{display:block}
+.guide-options input,#proofOne{width:auto}
+#proofDialog{width:min(1150px,calc(100vw - 36px))}
+.proof-tools{display:flex;gap:15px;align-items:center;margin-bottom:10px}
+#proofMap{width:100px;height:125px;padding:0;object-fit:fill;cursor:crosshair}
+#proofStage{overflow:auto;max-height:45vh;background:#0f1721;min-height:110px}
+#proofPhoto{display:block;max-width:none;width:auto}
+#proofPhoto[hidden]{display:none}
+#proofStage.fit #proofPhoto{max-width:100%}
+#packageRows{display:grid;gap:5px;margin:12px 0;max-height:32vh;overflow:auto}
+.package-row{display:grid;grid-template-columns:1fr 1fr minmax(55px,.65fr) auto;gap:6px;align-items:end}
+.package-row input{width:100%}
+#relinkNote{white-space:normal}

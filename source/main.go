@@ -684,7 +684,7 @@ func routes(host, key, home string, stop func()) http.Handler {
 			studio.serveApprovals(w, r, origin)
 			return
 		}
-		if q == "api/studio" || q == "api/studio-bridge" || q == "api/studio/preview" || q == "api/studio/page" || q == "api/studio/library" {
+		if q == "api/studio" || q == "api/studio-bridge" || q == "api/studio/preview" || q == "api/studio/page" || q == "api/studio/proof" || q == "api/studio/library" {
 			studio.handle(w, r, q, origin)
 			return
 		}

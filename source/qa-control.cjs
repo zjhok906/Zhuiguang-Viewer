@@ -42,7 +42,7 @@ async function ui(target,op,value,id,request=crypto.randomUUID()){
  await ui('viewer','batch','rename');
  await ui('viewer','set','portrait','batch-pattern');
  await ui('viewer','click',undefined,'batch-preview');
- await retry(()=>ui('viewer','state'),a=>a.batch?.previewReady);
+ await retry(()=>ui('viewer','state'),a=>a.batch?.previewReady).catch(async e=>{const state=await ui('viewer','state');throw Error('rename preview: '+JSON.stringify({status:state.batch?.status,dialog:state.dialog, directory:state.directory}),{cause:e})});
  const rename={target:'viewer',op:'click',id:'batch-run',request:'rename-user'};
  let b=await rpc('zhuiguang_window',rename);assert.equal(b.status,'waiting_for_app_window');
  await main.locator('#denyAssistant').click();
