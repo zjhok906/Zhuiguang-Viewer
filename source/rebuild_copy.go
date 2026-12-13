@@ -16,8 +16,11 @@ func absoluteAppDir(dir string) (string, error) {
 	if !local(dir) || !filepath.IsAbs(dir) {
 		return "", errors.New("请选择本地文件夹")
 	}
+	if !appPathHasNoLinks(filepath.Clean(dir)) {
+		return "", errors.New("请选择实际文件夹")
+	}
 	resolved, e := filepath.EvalSymlinks(dir)
-	if e != nil || !equalAppPaths(filepath.Clean(dir), resolved) {
+	if e != nil {
 		return "", errors.New("请选择实际文件夹")
 	}
 	if st, e := os.Stat(resolved); e != nil || !st.IsDir() {
@@ -25,6 +28,26 @@ func absoluteAppDir(dir string) (string, error) {
 	}
 	return resolved, nil
 }
+
+// Use Lstat on each path segment rather than comparing spellings. On Windows
+// the short and long names of an ordinary folder may differ.
+func appPathHasNoLinks(p string) bool {
+	if !local(p) {
+		return false
+	}
+	for {
+		st, e := os.Lstat(p)
+		if e != nil || !(st.IsDir() || st.Mode().IsRegular()) || st.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		next := filepath.Dir(p)
+		if next == p {
+			return true
+		}
+		p = next
+	}
+}
+
 func equalAppPaths(a, b string) bool {
 	if filepath.Separator == '\\' {
 		return strings.EqualFold(a, b)

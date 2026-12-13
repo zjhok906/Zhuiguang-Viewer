@@ -148,10 +148,10 @@ func TestStudioRelinkRejectsLinkedAncestor(t *testing.T) {
 	if e := os.Symlink(real, link); e != nil {
 		t.Skipf("symlink unavailable: %v", e)
 	}
-	if studioPathHasNoLinks(filepath.Join(link, "nested")) {
+	if appPathHasNoLinks(filepath.Join(link, "nested")) {
 		t.Fatal("linked ancestor accepted")
 	}
-	if !studioPathHasNoLinks(nested) {
+	if !appPathHasNoLinks(nested) {
 		t.Fatal("ordinary path rejected")
 	}
 }

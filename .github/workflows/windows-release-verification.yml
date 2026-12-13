@@ -33,6 +33,8 @@ jobs:
           go build -buildvcs=false -trimpath -ldflags='-H windowsgui -s -w' -o "build/win/追光看图.exe" .
           if($LASTEXITCODE -ne 0){throw 'Build failed'}
           (Get-FileHash "build/win/追光看图.exe").Hash
+          go test -buildvcs=false -run "TestAbsoluteAppDir" -v .
+          if($LASTEXITCODE -ne 0){throw "Native path tests failed"}
           New-Item -ItemType Directory -Force -Path samples | Out-Null
           Invoke-WebRequest 'https://images-assets.nasa.gov/image/iss069e003192/iss069e003192~medium.jpg' -OutFile samples/sample.jpg
           npm install --no-save --ignore-scripts playwright@1.62.1

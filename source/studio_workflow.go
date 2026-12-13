@@ -100,7 +100,7 @@ func studioRelink(ctx context.Context, s studioSnapshot, dir string) (studioSnap
 		return s, errors.New("请选择本机真实目录")
 	}
 	// Refuse a root or intermediate directory redirected by a symlink/junction.
-	if !studioPathHasNoLinks(dir) {
+	if !appPathHasNoLinks(dir) {
 		return s, errors.New("请指定真实目录，不能通过链接或目录联接查找")
 	}
 	wanted := map[studioRelinkKey][]int{}
@@ -142,7 +142,7 @@ func studioRelink(ctx context.Context, s studioSnapshot, dir string) (studioSnap
 		if _, ok := wanted[k]; !ok {
 			return nil
 		}
-		if !studioPathHasNoLinks(p) {
+		if !appPathHasNoLinks(p) {
 			return nil
 		}
 		if found[k] != "" {
@@ -176,25 +176,6 @@ func studioRelink(ctx context.Context, s studioSnapshot, dir string) (studioSnap
 	}
 	next.Notice = summary
 	return next, nil
-}
-
-// Use Lstat on each path segment rather than comparing spellings. On Windows
-// the short and long names of an ordinary folder may differ.
-func studioPathHasNoLinks(p string) bool {
-	if !local(p) {
-		return false
-	}
-	for {
-		st, e := os.Lstat(p)
-		if e != nil || !(st.IsDir() || st.Mode().IsRegular()) || st.Mode()&os.ModeSymlink != 0 {
-			return false
-		}
-		next := filepath.Dir(p)
-		if next == p {
-			return true
-		}
-		p = next
-	}
 }
 
 func studioProof(ctx context.Context, s studioSnapshot, page int, x, y float64) (*image.NRGBA, []string, error) {
