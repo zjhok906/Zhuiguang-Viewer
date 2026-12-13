@@ -6,9 +6,11 @@
 
 ```bash
 go test -buildvcs=false -count=1 ./...
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-H windowsgui" -o Zhuiguang-Rebuild-Windows-x64.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-H windowsgui" -o Zhuiguang-Windows-x64.exe .
 ```
 
 程序是便携式的。发布包所附部分格式解码器在 `codecs/`，与 EXE 同目录；请同时保留 `授权说明/`。这些是已有独立上游依赖，许可文本随发布包提供。自建 EXE 可配合相应的 Windows 便携发布包；不安装解码组件时，依赖它的特殊格式可能受限。
 
 测试中的私有样本不是构建所需输入。测试未提供可选 RAW 或元数据样本时，会明确跳过相应的样本断言。
+
+需要验证 PhotoCraft、CMYK、RAW 或元数据时，使用你有权使用的样张和相应的辅助程序。自动验收脚本与测试报告已按源代码公开；第三方模型测试可用协议样机，不需要把任何真实 API 密钥写入仓库。

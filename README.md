@@ -4,8 +4,8 @@
 
 拍完一场活动，最费手的往往是把相似的照片一张张看完，再挑一批交付。追光是为这段工作做的专业看图软件：看大图不打断翻片，选中不用另存，选完一次复制。**我想做的，是让摄影师从第一张翻到最后一张，都觉得这款看图软件好用。**
 
-**[下载 v0.25.1 · Windows 64 位免安装](https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.25.1/Zhuiguang-v0.25-PSDZoomFix-Windows-x64.zip)**  
-[图文使用手册](docs/使用指南.md) · [版本说明](https://github.com/zjhok906/Zhuiguang-Viewer/releases/tag/v0.25.1) · [查看源码](source)
+**[下载追光看图 · Windows 64 位免安装](https://github.com/zjhok906/Zhuiguang-Viewer/releases)**  
+[图文使用手册](docs/使用指南.md) · [版本说明](https://github.com/zjhok906/Zhuiguang-Viewer/releases) · [查看源码](source)
 
 ## 01｜先看清，再决定留不留
 
@@ -34,6 +34,14 @@
 - **批量改名：** 按 **Alt+R**，用 `风光-###` 这样的模板，一次预览 `风光-001`、`风光-002`……再执行。支持起始编号，也不会把扩展名换掉。
 
 ![批量格式转换实拍：JPG、PNG、PSD、TIFF 混选并输出 JPEG，逐张显示结果](docs/screenshots/03-batch-convert.webp)
+
+## 04｜选完直接修图、排版
+
+「修图与排版」独立工作台，不挤占看图和选片。可选自动校色会记住开关；需要时可用 PhotoCraft 专业校色，小键盘快速微调黄、洋红、青和亮暗。排版支持常见尺寸、裁切检查、原位换图和合成导出，不改动原照片。
+
+## 05｜让助手直接操作同一份作业
+
+「选项 → 模型设置」可连接 Codex 等支持 MCP 的工具，也可直接连接支持工具调用的第三方模型。「模型对话」在右侧打开，看图不中断。文件名和小图预览默认不发给第三方，涉及本机文件的关键操作另行确认。[查看助手接入与使用方法](docs/助手操作.md)。
 
 ## 现在就试
 

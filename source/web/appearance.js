@@ -69,6 +69,11 @@ appearanceForm.addEventListener('submit',async e=>{
  appearancePrefs.then(v=>{
   if(!touched&&Number.isInteger(v?.folderWidth)&&v.folderWidth>=min&&v.folderWidth<=maxPreferred)setWidth(v.folderWidth);
  }).catch(()=>{});
+ window.zhuiguangFolderWidth=width=>{
+  if(width===undefined)return {width:current(),min,max:limit()};
+  if(!Number.isInteger(width)||width<min||width>limit())throw Error('宽度超出当前窗口可用范围。');
+  touched=true;setWidth(width);save(width);return {width,min,max:limit()};
+ };
  new ResizeObserver(value).observe(pane);
  handle.addEventListener('pointerdown',e=>{
   if(e.button!==0||active)return;
@@ -168,7 +173,10 @@ const assocUI=(()=>{
   catch(e){status.textContent=e.message}
   finally{busy=false;applyControls()}
  };
- return {open:async()=>{
+ return {choose(list){
+  if(!dialog.open||!state?.supported||!Array.isArray(list)||list.some(x=>![...types.querySelectorAll('input')].some(a=>a.value===x)))throw Error('不支持这样的关联选项。');
+  select(x=>list.includes(x));return checked();
+ }, snapshot:()=>({supported:!!state?.supported,groups:state?.groups||[],registered:state?.registered||[],selected:checked()}),open:async()=>{
    if(dialog.open)return;
    const id=++opening;
    render({supported:false});
@@ -183,3 +191,17 @@ const assocUI=(()=>{
  }};
 })();
 function openAssociations(){return assocUI.open()}
+
+window.zhuiguangAppearanceUI=async arg=>{
+ const mode=typeof arg==='string'?arg:arg?.mode;
+ if(mode==='width')return window.zhuiguangFolderWidth(arg.value);
+ if(mode==='associations'||mode==='association-types'){
+  await openAssociations();if(mode==='association-types')assocUI.choose(arg.types);return assocUI.snapshot();
+ }
+ await openAppearance();
+ if(mode==='theme'){
+  if(!validAppearance(arg.value))throw Error('未知主题。');
+  appearanceForm.elements.theme.value=arg.value;appearanceForm.dispatchEvent(new Event('change',{bubbles:true}));
+ }
+ return {theme:appearanceForm.elements.theme.value,savedTheme:appearanceCurrent};
+};

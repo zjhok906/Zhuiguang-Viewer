@@ -69,7 +69,8 @@ func walkImageChunks(b []byte, kind string, fn func(string, []byte)) {
 		}
 	}
 }
-func picMetadata(b []byte, kind string) restoreMetadata {
+func picMetadata(b []byte, kind string) restoreMetadata { return picMetadataICC(b, kind, false) }
+func picMetadataICC(b []byte, kind string, acceptCMYK bool) restoreMetadata {
 	m := restoreMetadata{orientation: 1}
 	switch kind {
 	case "jpeg":
@@ -147,7 +148,7 @@ func picMetadata(b []byte, kind string) restoreMetadata {
 	if len(m.xmp) > 1<<20 {
 		m.xmp = nil
 	}
-	if len(m.icc) < 132 || len(m.icc) > 2<<20 || int(be.Uint32(m.icc[:4])) != len(m.icc) || string(m.icc[16:20]) != "RGB " || string(m.icc[36:40]) != "acsp" {
+	if len(m.icc) < 132 || len(m.icc) > 2<<20 || int(be.Uint32(m.icc[:4])) != len(m.icc) || (string(m.icc[16:20]) != "RGB " && (!acceptCMYK || string(m.icc[16:20]) != "CMYK")) || string(m.icc[36:40]) != "acsp" {
 		m.icc = nil
 	}
 	if o, at, _ := exifOrientation(m.exif); at > 0 && o != nil {

@@ -28,14 +28,15 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/app.css web/app.js web/shortcuts.js web/appearance.js web/collections.js web/logo.svg
+//go:embed web/index.html web/app.css web/app.js web/shortcuts.js web/appearance.js web/collections.js web/logo.svg web/studio.html web/studio.css web/studio.js web/studio_entry.js web/control.js web/model.js web/deep-chat.bundle.js
 var web embed.FS
 var cli, initfile string
 var bundled bool
 var verifyOnce sync.Once
 var verifyErr error
 
-const trustedWindowsCodecSHA = "2ff5dc087cf51155b11ae4ed698ba369dfa12212461fa52b1759fc5bb7e792d3"
+const trustedWindowsCodecBytes int64 = 150647160
+const trustedWindowsCodecSHA = "d8f8418cd896618dda44d313d6ab6deaf95a17c90aaedcbfacebf10b586f5849"
 
 func verifyBundled() error {
 	if !bundled {
@@ -49,8 +50,8 @@ func verifyBundled() error {
 		}
 		defer f.Close()
 		h := sha256.New()
-		n, e := io.Copy(h, io.LimitReader(f, 128<<20))
-		if e != nil || n != 125076856 || hex.EncodeToString(h.Sum(nil)) != trustedWindowsCodecSHA {
+		n, e := io.Copy(h, io.LimitReader(f, trustedWindowsCodecBytes+1))
+		if e != nil || n != trustedWindowsCodecBytes || hex.EncodeToString(h.Sum(nil)) != trustedWindowsCodecSHA {
 			verifyErr = errors.New("扩展解码器文件不完整或版本不匹配")
 		}
 	})
@@ -642,6 +643,9 @@ func routes(host, key, home string, stop func()) http.Handler {
 	base := "/" + key + "/"
 	origin := "http://" + host
 	rebuiltBatch := rebuildBatchState{pending: make(map[string]rebuildBatchPlan)}
+	studio := studioNew()
+	studio.endpoint = origin + base + "api/studio-bridge"
+	model := makeModelApp(studio)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for k, v := range map[string]string{"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin", "Cross-Origin-Opener-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"} {
 			w.Header().Set(k, v)
@@ -655,6 +659,35 @@ func routes(host, key, home string, stop func()) http.Handler {
 			return
 		}
 		q := strings.TrimPrefix(r.URL.Path, base)
+		if strings.HasPrefix(q, "api/model/") {
+			model.handle(w, r, origin, strings.TrimPrefix(q, "api/model/"))
+			return
+		}
+		if q == "api/studio-bridge" && r.URL.Query().Get("tool") == "async" {
+			studio.serveAsyncStudio(w, r, origin)
+			return
+		}
+		if q == "api/studio-bridge" && r.URL.Query().Get("tool") == "ui" {
+			w.Header().Set("Content-Type", "application/json")
+			studio.serveUIRequest(w, r)
+			return
+		}
+		if q == "api/app-status" {
+			studio.serveAppStatus(w, r)
+			return
+		}
+		if q == "api/app-ui" {
+			studio.serveAppUI(w, r, origin)
+			return
+		}
+		if q == "api/studio-approval" {
+			studio.serveApprovals(w, r, origin)
+			return
+		}
+		if q == "api/studio" || q == "api/studio-bridge" || q == "api/studio/preview" || q == "api/studio/page" || q == "api/studio/library" {
+			studio.handle(w, r, q, origin)
+			return
+		}
 		if q == "api/associations" {
 			serveRebuildAssociation(w, r, origin, platformRebuildAssoc{})
 			return
@@ -703,11 +736,11 @@ func routes(host, key, home string, stop func()) http.Handler {
 			return
 		}
 		switch q {
-		case "", "app.css", "app.js", "shortcuts.js", "appearance.js", "collections.js", "logo.svg":
+		case "", "app.css", "app.js", "shortcuts.js", "appearance.js", "collections.js", "logo.svg", "studio.html", "studio.css", "studio.js", "studio_entry.js", "control.js", "model.js", "deep-chat.bundle.js":
 			if q == "" {
 				q = "index.html"
 			}
-			w.Header().Set("Content-Type", map[string]string{"index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "shortcuts.js": "text/javascript; charset=utf-8", "appearance.js": "text/javascript; charset=utf-8", "collections.js": "text/javascript; charset=utf-8", "logo.svg": "image/svg+xml"}[q])
+			w.Header().Set("Content-Type", map[string]string{"index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "shortcuts.js": "text/javascript; charset=utf-8", "appearance.js": "text/javascript; charset=utf-8", "collections.js": "text/javascript; charset=utf-8", "logo.svg": "image/svg+xml", "studio.html": "text/html; charset=utf-8", "studio.css": "text/css; charset=utf-8", "studio.js": "text/javascript; charset=utf-8", "studio_entry.js": "text/javascript; charset=utf-8", "control.js": "text/javascript; charset=utf-8", "model.js": "text/javascript; charset=utf-8", "deep-chat.bundle.js": "text/javascript; charset=utf-8"}[q])
 			b, _ := web.ReadFile("web/" + q)
 			_, _ = w.Write(b)
 		case "api/start":
@@ -733,11 +766,16 @@ func main() {
 	folder := flag.String("folder", "", "起始文件夹")
 	serve := flag.Bool("serve", false, "只打开本机测试服务")
 	flag.StringVar(&cli, "photocraft", "", "官方 PhotoCraft CLI 的完整路径")
+	studioMCP := flag.Bool("studio-mcp", false, "通过标准输入输出连接同机已授权工作台")
 	flag.Parse()
+	if *studioMCP {
+		studioRunMCP(os.Stdin, os.Stdout)
+		return
+	}
 	if cli == "" && runtime.GOOS == "windows" {
 		if me, e := os.Executable(); e == nil {
 			candidate := filepath.Join(filepath.Dir(me), "codecs", "photocraft-cli.exe")
-			if q, e := os.Lstat(candidate); e == nil && q.Mode().IsRegular() && q.Size() == 125076856 {
+			if q, e := os.Lstat(candidate); e == nil && q.Mode().IsRegular() && q.Size() == trustedWindowsCodecBytes {
 				cli = candidate
 				bundled = true
 			}

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>修图与排版 · 追光看图</title><link rel="icon" href="logo.svg"><link rel="stylesheet" href="studio.css"><script src="studio.js" defer></script><script src="control.js" defer></script></head>
+<body>
+<header><div><h1>修图与排版</h1><small>追光看图 · 工作台</small></div><nav aria-label="工作区">
+<button id="editTab" aria-pressed="true">修图</button><button id="layoutTab" aria-pressed="false">排版</button>
+<button id="auto" aria-pressed="false">自动校色：关</button><button id="proBatch">本批专业校色</button><button id="undo">撤销上一步</button><button id="newJob">新作业</button><button id="archives">作业与模板</button><button id="assist">助手接口</button></nav></header>
+<div id="status" role="status" aria-live="polite">正在读取工作台…</div>
+<main>
+<aside aria-label="作业照片"><div class="railhead"><strong>出片队列</strong><button id="add">＋ 添加照片</button></div><div id="items"></div></aside>
+<section id="editing" aria-label="修图">
+<div id="editMeta" class="bar">选一张照片开始</div><div id="stage"><img id="editPhoto" alt="当前照片预览" hidden><div id="empty">从看图窗口选片，或在左侧添加本机照片。</div></div>
+<div class="bar"><button id="prev">上一张</button><button id="next">下一张</button><button id="compare" aria-pressed="false">看原色</button><button id="manualAuto">单张自动校色</button><button id="proColor" aria-pressed="false">PhotoCraft 专业校色</button><button id="sample" aria-pressed="false">取灰点</button><button id="group" aria-pressed="false">同光线参考</button></div>
+</section>
+<section id="layout" aria-label="排版" hidden>
+<div class="bar"><button id="pagePrev">上一页</button><span id="pageInfo"></span><button id="pageNext">下一页</button><button id="reflow">重新排整单</button><button id="printPreview">刷新预览</button></div>
+<div id="paperStage"><div id="paper" aria-label="纸面"><img id="sheet" alt="当前合成页"><div id="frameLayer"></div></div></div>
+<div class="bar"><button id="export">导出 JPG / PNG</button><span>拖动格子调整位置。裁切只影响当前格。</span></div>
+</section>
+<aside aria-label="设置">
+<div id="editTools"><h2>快速校色</h2><p>小键盘：左减、右加。5 看前后，8／2 翻图。</p>
+<div class="color-pad">
+<button data-step="y:-1" title="数字小键盘 7">减黄 <kbd>7</kbd></button><button data-step="y:1" title="数字小键盘 9">加黄 <kbd>9</kbd></button>
+<button data-step="m:-1">减洋红 <kbd>4</kbd></button><button data-step="m:1">加洋红 <kbd>6</kbd></button>
+<button data-step="c:-1">减青 <kbd>1</kbd></button><button data-step="c:1">加青 <kbd>3</kbd></button>
+<button data-step="d:-1">压暗 <kbd>−</kbd></button><button data-step="d:1">提亮 <kbd>+</kbd></button>
+</div><p id="toneNote"></p>
+<details><summary>更多调整</summary><label>曝光 <input id="exp" type="range" min="-2" max="2" step=".05"></label><label>中间调曲线 <input id="curve" type="range" min="-2" max="2" step=".05"></label><label>反差 <input id="contrast" type="range" min="-1" max="1" step=".05"></label><label>拉直 <input id="straight" type="range" min="-12" max="12" step=".25"></label><button id="rotate">旋转 90°</button></details>
+<button id="resetTone">恢复原色</button>
+</div>
+<div id="layoutTools" hidden><h2>页面</h2>
+<label>单位<select id="unit"><option value="mm">毫米</option><option value="cm">厘米</option><option value="in">英寸</option></select></label>
+<label>纸张预设<select id="paperPreset"></select></label>
+<div class="pair"><label>宽 <input id="pw" type="number" step="any"></label><label>高 <input id="ph" type="number" step="any"></label></div>
+<div class="pair"><label>边距 <input id="margin" type="number" step="any"></label><label>间距 <input id="gap" type="number" step="any"></label></div>
+<label>分辨率 DPI<input id="dpi" type="number" min="72" max="600"></label><button id="setPaper">应用纸张</button>
+<h2>当前出片格</h2>
+<label>照片尺寸<select id="tilePreset"></select></label><div class="pair"><label>宽 <input id="tw" type="number" step="any"></label><label>高 <input id="th" type="number" step="any"></label></div>
+<button id="setSize">应用尺寸</button><button id="sizeTurn">交换横竖</button>
+<label>裁切<select id="crop"><option value="fill">铺满 · 保护人脸</option><option value="fit">完整显示 · 可能留白</option><option value="manual">手动裁切</option><option value="fill-bg">优先保人 · 尝试小范围补边</option></select></label>
+<label>手动裁切缩放 <input id="cropZoom" type="range" min="1" max="3" step=".05"></label><div id="cropStage"><img id="cropPhoto" alt="拖动取景位置"></div>
+<div class="bar"><button id="resetCrop">恢复完整</button><button id="lockTile">锁定</button><button id="replaceTile" disabled>替换照片</button></div>
+<label>新增同图份数<input id="copies" type="number" min="1" max="100" value="1"></label><button id="duplicate">增加份数</button>
+</div>
+</aside>
+</main>
+<dialog id="addDialog"><form id="addForm"><h2 id="addHeading">添加本机照片</h2><label>图片目录 <input id="dir" placeholder="输入本机目录路径"></label><button id="browse" type="button">打开目录</button><div id="filerows"></div><label>或粘贴完整文件路径（每行一个） <textarea id="paths" rows="4"></textarea></label><div class="bar"><button type="submit" id="addSubmit">添加选中照片</button><button type="button" data-close="addDialog">取消</button></div></form></dialog>
+<dialog id="exportDialog"><form id="exportForm"><h2>保存合成图</h2><label>保存到已有目录<input id="exportDir" required></label><label>文件名前缀<input id="exportName" value="追光出片" required></label><label>格式 <select id="format"><option value="jpeg">JPEG</option><option value="png">PNG</option></select></label><label><input type="checkbox" id="current">只导出当前页</label><div class="bar"><button type="submit">开始导出</button><button type="button" data-close="exportDialog">取消</button></div><pre id="receipt"></pre></form></dialog>
+<dialog id="archiveDialog"><h2>作业与模板</h2><p>作业保存照片与调整。模板只保存纸张和空格位置，不带照片。</p><label>名称 <input id="archiveName" type="text" maxlength="50"></label><div class="bar"><button id="saveJob">保存当前作业</button><button id="saveTemplate">保存为空格模板</button></div><label>已保存作业 <select id="recentJobs"></select></label><button id="loadJob">打开作业</button><label>已保存模板 <select id="recentTemplates"></select></label><button id="loadTemplate">套到当前选片</button><button data-close="archiveDialog">关闭</button></dialog></body></html>

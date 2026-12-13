@@ -67,4 +67,26 @@
  $('collections-album-delete').onclick=()=>{const a=album();if(a&&confirm('删除相册「'+a.name+'」？原照片不会删除。'))change({op:'album-delete',album:a.name},'已删除相册，原照片未改')};
  $('collections-add-selection').onclick=()=>{const a=album();if(a)change({op:'album-add',album:a.name,paths:selected()},'当前选中的照片已加入相册')};
  $('collections-add-marks').onclick=()=>{const a=album();if(a)change({op:'album-add',album:a.name,paths:marked()},'空格标记的照片已加入相册')};
+ window.zhuiguangCollection=async arg=>{
+  if(!d.open)await $('collections-open').onclick();
+  const mode=typeof arg==='string'?arg:arg?.mode;
+  if(mode==='state'||!mode)return {favorites:data.favorites,albums:data.albums,selected:selector.value};
+  if(!loaded||busy)throw Error('收藏还没读取完成。');
+  const name=arg.name||selector.value;
+  if(mode==='select'&&data.albums.some(a=>a.name===name)){selector.value=name;paint();return {selected:name};}
+  if(mode==='open-favorite'&&data.favorites.includes(arg.path)){await openPlace(arg.path);return {directory:st.list?.path};}
+  if(mode==='open-photo'&&data.albums.find(a=>a.name===name)?.paths.includes(arg.path)){await openPlace(arg.path.replace(/[^\\/]+$/u,''),arg.path);return {photo:v.f?.name};}
+  const calls={
+   'add-favorite':()=>change({op:'favorite-add',path:st.list?.path},'已收藏当前文件夹'),
+   'remove-favorite':()=>data.favorites.includes(arg.path)&&change({op:'favorite-remove',path:arg.path},'已移除'),
+   'create':()=>change({op:'album-create',album:arg.name},'相册已建立'),
+   'remove':()=>data.albums.some(a=>a.name===name)&&change({op:'album-delete',album:name},'已移除相册，原图未改'),
+   'add-selection':()=>change({op:'album-add',album:name,paths:selected()},'照片已加入'),
+   'add-marks':()=>change({op:'album-add',album:name,paths:marked()},'选片已加入'),
+   'remove-photo':()=>data.albums.find(a=>a.name===name)?.paths.includes(arg.path)&&change({op:'album-remove',album:name,path:arg.path},'已移出相册，原图未改')
+  };
+  if(!Object.hasOwn(calls,mode)||!await calls[mode]())throw Error(status.textContent||'收藏操作没有完成。');
+  return {favorites:data.favorites,albums:data.albums,selected:selector.value};
+ };
+
 }

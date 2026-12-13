@@ -164,3 +164,24 @@ function updateShortcutHints(){
   shortcuts=candidate;updateShortcutHints();
  }catch(_){loadShortcutError=true}
 })();
+
+window.zhuiguangShortcutUI=async arg=>{
+ if(!shortcutDialog.open)openShortcuts();
+ const mode=typeof arg==='string'?arg:arg?.mode;
+ if(mode==='get'||!mode)return KS.map(row=>({id:row.id,label:row.label,scope:row.scope,keys:bindings(row,draft)}));
+ if(pendingSave)throw Error('正保存快捷键。');
+ if(mode==='set'||mode==='default'){
+  const row=KS.find(r=>r.id===arg.id);
+  if(!row)throw Error('未知快捷键功能。');
+  const code=arg.key?.toLowerCase();
+  if(mode==='set'&&(!code||code.length>48||!/^(?:(?:ctrl|alt|shift|meta)\+)*(?:[a-z][a-z0-9]*|[0-9]|[+*\/=_-])$/u.test(code)))throw Error('快捷键格式不正确。');
+  const other=(mode==='set'?[code]:row.keys).map(k=>conflictFor(row,k,draft)).find(Boolean);
+  if(other)throw Error('与「'+other.label+'」冲突。');
+  if(mode==='set')draft[row.id]=code;else delete draft[row.id];
+  capturing='';renderShortcuts();return {id:row.id,keys:bindings(row,draft),saved:false};
+ }
+ if(mode==='save'){await $('shortcut-save').onclick();if(shortcutDialog.open)throw Error($('shortcut-status').textContent||'未保存');return {saved:true};}
+ if(mode==='reset'){$('shortcut-reset').onclick();return {saved:false};}
+ if(mode==='close'){$('shortcut-cancel').onclick();return {closed:true};}
+ throw Error('未知快捷键操作。');
+};

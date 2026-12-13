@@ -721,7 +721,7 @@ buttons(menu.querySelector('.mode-pop'),[null,
  cmd('地址栏','Ctrl+Shift+L',()=>panel('address')),null,cmd('后退','Alt+←',()=>travel(-1)),cmd('前进','Alt+→',()=>travel(1)),
  cmd('返回上一级','Backspace',()=>$('up').click()),cmd('刷新','F5',()=>$('refresh').click()),cmd('全屏幕','Ctrl+F4',toggleViewFull),null,cmd('外观设置…','',()=>openAppearance())]);
 appendMenu(mainMenu,'工具',toolsItems());
-const settingsItems=()=>[cmd('文件关联…','',()=>openAssociations()),cmd('外观设置…','',()=>openAppearance()),cmd('快捷键设置…','',()=>openShortcuts())];
+const settingsItems=()=>[cmd('模型设置…','',()=>window.zhuiguangOpenModel()),cmd('模型对话…','',()=>window.zhuiguangOpenModelChat()),cmd('文件关联…','',()=>openAssociations()),cmd('外观设置…','',()=>openAppearance()),cmd('快捷键设置…','',()=>openShortcuts())];
 appendMenu(mainMenu,'选项',settingsItems());
 appendMenu(mainMenu,'动作',[cmd('切换已选照片','',togglePickReview),cmd('复制入选照片…','',choosePickDestination),cmd('清空选照片标记','',clearPicks),cmd('播放幻灯片','',toggleSlide),batchRename(),cmd('转换所选图片','',()=>showBatch('convert')),cmd('调整所选图片大小','',()=>showBatch('resize'))]);
 appendMenu(mainMenu,'帮助',helpItems());
@@ -748,7 +748,7 @@ function openContext(e,items){
 }
 function fileActions(f){
  return f.kind==='folder'?[cmd('浏览','Enter',()=>activate(f)),newFolderItem(f.path),pasteItem(f.path,'在这里粘贴…'),cmd('属性…','',()=>properties(f))]:[
-  cmd('查看','Enter',()=>view(f)),null,cmd('幻灯片…','Ctrl+S',()=>{view(f);toggleSlide()}),null,
+  cmd('查看','Enter',()=>view(f)),cmd('送入排版','',()=>window.zhuiguangSendToLayout?.(f)),null,cmd('幻灯片…','Ctrl+S',()=>{view(f);toggleSlide()}),null,
   cmd(batchLabels.convert,'Ctrl+F',()=>showBatch('convert')),cmd(batchLabels.resize,'Ctrl+R',()=>showBatch('resize')),
   cmd(batchLabels.rotate,'Ctrl+J',()=>showBatch('rotate')),null,...clipboardItems(),...transferItems(),rename(),batchRename(),null,cmd('属性…','Alt+Enter',()=>properties(f))
  ];
