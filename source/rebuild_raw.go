@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -102,8 +103,37 @@ func withDevelopedRebuildRAW(parent context.Context, path string, consume func(c
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	c := exec.CommandContext(ctx, helper, "-w", "-o", "1", "-6", "-T", "-Z", "-", path)
-	c.Dir = filepath.Dir(helper)
+	input, cwd := path, filepath.Dir(helper)
+	// The bundled Win32 decoder uses ANSI argv; let Go open Unicode paths and
+	// give the decoder a private ASCII relative filename in its working dir.
+	if runtime.GOOS == "windows" && strings.IndexFunc(path, func(r rune) bool { return r > 127 }) >= 0 {
+		cwd, e = os.MkdirTemp("", "zhuiguang-raw-in-")
+		if e != nil {
+			return e
+		}
+		defer os.RemoveAll(cwd)
+		input = "source.raw"
+		in, e := os.Open(path)
+		if e != nil {
+			return e
+		}
+		defer in.Close()
+		out, e := os.OpenFile(filepath.Join(cwd, input), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if e != nil {
+			return e
+		}
+		_, copyErr := io.CopyBuffer(rawContextWriter{ctx: ctx, w: out}, in, make([]byte, 256<<10))
+		closeErr := out.Close()
+		_ = in.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	c := exec.CommandContext(ctx, helper, "-w", "-o", "1", "-6", "-T", "-Z", "-", input)
+	c.Dir = cwd
 	c.Stderr = io.Discard
 	c.Stdout = &rawOutputCap{dst: f, remaining: 600 << 20}
 	if e = c.Run(); e != nil {

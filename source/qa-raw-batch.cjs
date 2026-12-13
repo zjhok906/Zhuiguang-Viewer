@@ -68,7 +68,15 @@ function inspectTiff(n){
  };
  const execute=async (count)=>{
   await p.locator('#batch-run').click();
-  await p.waitForFunction(k=>document.querySelector('#batch-status').innerText.startsWith('成功 '+k+' 项'),count,{timeout:120000});
+  try {
+   await p.waitForFunction(()=>/^成功 [0-9]+ 项/.test(document.querySelector('#batch-status').innerText),null,{timeout:120000});
+   assert.match(await p.locator('#batch-status').innerText(),new RegExp('^成功 '+count+' 项'));
+  } catch(e) {
+   console.error('RAW UI status:',await p.locator('#batch-status').innerText());
+   console.error('RAW UI rows:',await p.locator('#batch-rows tr').allTextContents());
+   if(process.env.ZG_RAW_QA_SCREENSHOT)await p.locator('#batch-dialog').screenshot({path:process.env.ZG_RAW_QA_SCREENSHOT,animations:'disabled'}).catch(()=>{});
+   throw e;
+  }
  };
  await tile('无损.NEF').click();
  for(const n of ['高效.NEF','高效星.NEF','损坏.NEF'])await tile(n).click({modifiers:['Control']});
