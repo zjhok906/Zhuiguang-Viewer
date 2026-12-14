@@ -1,3 +1,13 @@
+/*
+The contents of this file are subject to the Common Public Attribution License Version 1.0 (the “License”); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://github.com/zjhok906/Zhuiguang-Viewer/blob/main/LICENSE. The License is based on the Mozilla Public License Version 1.1 but Sections 14 and 15 have been added to cover use of software over a computer network and provide for limited attribution for the Original Developer.
+
+In addition, Exhibit B specifies the attribution information for the Original Developer.
+
+Software distributed under the License is distributed on an “AS IS” basis, WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for the specific language governing rights and limitations under the License.
+
+The Original Code is the project-authored Zhuiguang Viewer (追光看图) source code to which this notice is attached.
+The Initial Developer and Original Developer of the Original Code is 张加辉 (加辉影像). All portions of the code written by 张加辉 are Copyright (c) 2026. All Rights Reserved.
+*/
 :root{font-family:"Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:#1d344a;background:#f6f9fd;font-size:13px;--line:#becde0;--tile:142px}*{box-sizing:border-box}[hidden]{display:none!important}body{height:100vh;margin:0;overflow:hidden}button,input,select{font:inherit;color:inherit}button,input,select{border:1px solid #b1c3d7;border-radius:4px;padding:4px 8px;min-width:0}button{cursor:pointer;background:linear-gradient(#fff,#e9f0fa);white-space:nowrap}button:hover:not(:disabled),button[aria-pressed=true]{background:#dceeff;border-color:#7ba7d0}button:disabled{opacity:.4;cursor:default}input,select{background:white}button:focus-visible,input:focus-visible,select:focus-visible,#browser:focus-visible{outline:2px solid #2e85c9;outline-offset:-2px}
 #main{height:100%;display:grid;grid-template-rows:50px 37px minmax(0,1fr) 25px}header{display:flex;gap:16px;align-items:center;padding:0 12px 0 15px;background:linear-gradient(#e9f2fd,#d9e8f8 62%,#edf5fd);border-bottom:1px solid var(--line)}.brand{min-width:120px;display:flex;align-items:center;gap:9px}.brand>span{display:grid;place-items:center;width:30px;height:30px;border-radius:6px;background:linear-gradient(#3e97d2,#185a95);color:#fff;font-size:19px}.brand strong{display:block;font-size:17px;line-height:1.1;letter-spacing:.12em}.brand small{font-size:10px;color:#59718a}.brand,nav,.pathbar{white-space:nowrap}nav{display:flex;align-items:center;gap:4px;flex:1}nav>i{width:6px}nav button:nth-child(-n+4){font-size:17px;line-height:18px;min-width:31px}.pathbar{display:flex;align-items:center;gap:7px;padding:0 12px 0 15px;border-bottom:1px solid var(--line);background:#f9fbff}.pathbar input{flex:1}
 .work{--folder-default:230px;--folder-min:96px;--folder-max:max(var(--folder-min),min(680px,62%,calc(100% - 245px)));display:grid;grid-template-columns:clamp(var(--folder-min),var(--folder-width,var(--folder-default)),var(--folder-max)) 9px minmax(0,1fr);min-height:0;min-width:0}.work>article{grid-column:3}aside{display:grid;grid-template-rows:54% 46%;border-right:1px solid #aebfd6;min-height:0;min-width:0}
@@ -246,3 +256,9 @@ dialog.model-chat:not([open]){display:none}
 html[data-appearance="dark"] .model-chat{color:#e7eef9;background:#222d3b}
 html[data-appearance="dark"] .model-chat textarea{color:#e7eef9;background:#161f2d}
 .model-chat .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* Project attribution remains visible even when the status bar is hidden. */
+#main{grid-template-rows:25px var(--toolbar-height,42px) var(--address-height,37px) minmax(0,1fr) var(--status-height,25px) auto}
+#project-attribution{display:flex;flex-wrap:wrap;align-items:center;column-gap:14px;row-gap:2px;padding:4px 12px;color:var(--ink);background:var(--chrome);border-top:1px solid var(--line);min-width:0;line-height:1.45}
+#project-attribution span,#project-attribution a{overflow-wrap:anywhere}
+#project-attribution a{color:inherit;text-underline-offset:3px}
