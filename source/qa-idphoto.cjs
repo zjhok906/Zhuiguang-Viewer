@@ -47,6 +47,27 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
    const pending=page.waitForEvent('download');await page.locator(sel).click({timeout:8000});const f=await pending;
    assert.match(f.suggestedFilename(),new RegExp(needle));const b=fs.readFileSync(await f.path());assert.equal(b.readUInt16BE(0),0xffd8);
   }
+  await page.locator('#idPreset').selectOption('custom');
+  await page.locator('#idUnit').selectOption('mm');
+  await page.locator('#idPaper').selectOption('a4');
+  for(const [w,dpi,n,sheetW,sheetH] of [[40.4,150,5,1240,1754],[19.2,300,10,2480,3508]]){
+   await page.locator('#idDPI').fill(String(dpi));await page.locator('#idW').fill(String(w));
+   await page.locator('#idH').fill('48');await page.locator('#idCount').fill(String(n));
+   await page.locator('#idReset').click();
+   assert.equal(await page.locator('#idProof canvas').count(),n);
+   const pending=page.waitForEvent('download',{timeout:8000});await page.locator('#idSheet').click({timeout:8000});
+   const f=await pending;const b=fs.readFileSync(await f.path());
+   assert.equal(b.subarray(6,11).toString(),'JFIF\0');assert.equal(b[13],1);
+   assert.equal(b.readUInt16BE(14),dpi);assert.equal(b.readUInt16BE(16),dpi);
+   const dimensions=await page.evaluate(async bytes=>{
+    const image=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/jpeg'}));
+    try{return [image.width,image.height]}finally{image.close()}
+   },[...b]);
+   assert.deepEqual(dimensions,[sheetW,sheetH]);
+  }
+  await page.locator('#idCount').fill('100');
+  assert.equal(await page.locator('#idSheet').isEnabled(),false);
+  await page.locator('#idPaper').selectOption('4x6');await page.locator('#idCount').fill('2');
   await page.locator('#idPreset').selectOption('uk-digital');
   assert.equal(await page.locator('#idSingle').isVisible(),true);assert.equal(await page.locator('#idW').inputValue(),'600');assert.equal(await page.locator('#idH').inputValue(),'750');
   await page.locator('#idPreset').selectOption('de-digital');

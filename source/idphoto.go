@@ -115,10 +115,12 @@ func idPagePlan(pw, ph, tw, th float64, dpi, count int) (idPaper, error) {
 	x0 := (pw - float64(cols)*tw - float64(cols-1)*gap) / 2
 	y0 := (ph - float64(rows)*th - float64(rows-1)*gap) / 2
 	p := idPaper{W: studioPX(pw, dpi), H: studioPX(ph, dpi)}
+	tileW, tileH := studioPX(tw, dpi), studioPX(th, dpi)
 	for i := 0; i < n; i++ {
-		x := studioPX(x0+float64(i%cols)*(tw+gap), dpi)
-		y := studioPX(y0+float64(i/cols)*(th+gap), dpi)
-		r := image.Rect(x, y, x+studioPX(tw, dpi), y+studioPX(th, dpi))
+		// Round the tile once and adjust its origin if independent rounding would overrun the sheet.
+		x := min(max(0, studioPX(x0+float64(i%cols)*(tw+gap), dpi)), p.W-tileW)
+		y := min(max(0, studioPX(y0+float64(i/cols)*(th+gap), dpi)), p.H-tileH)
+		r := image.Rect(x, y, x+tileW, y+tileH)
 		if r.Empty() || !r.In(image.Rect(0, 0, p.W, p.H)) {
 			return idPaper{}, fmt.Errorf("排版像素超出画纸：%v", r)
 		}

@@ -11,6 +11,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -59,6 +60,34 @@ func TestIDHTTP(t *testing.T) {
 	if e != nil || typ != "jpeg" || c.Width != 1200 || c.Height != 1800 {
 		t.Fatalf("sheet: %+v %s %v", c, typ, e)
 	}
+	for _, tc := range []struct {
+		name, query   string
+		width, height int
+		dpi           uint16
+	}{
+		{"A4 rounding at 150 dpi", "paper=a4&unit=mm&dpi=150&count=5&w=40.4&h=48&x=100&y=100&cw=606&ch=720", 1240, 1754, 150},
+		{"A4 rounding at 300 dpi", "paper=a4&unit=mm&dpi=300&count=10&w=19.2&h=48&x=100&y=50&cw=384&ch=960", 2480, 3508, 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := req("export?id=custom&kind=sheet&"+tc.query, origin, imageBytes)
+			b := r.Body.Bytes()
+			if r.Code != 200 {
+				t.Fatalf("expected exported sheet; HTTP %d %.180s", r.Code, b)
+			}
+			got, err := jpeg.Decode(bytes.NewReader(b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Bounds().Dx() != tc.width || got.Bounds().Dy() != tc.height {
+				t.Fatalf("sheet dimensions=%v, want %dx%d", got.Bounds(), tc.width, tc.height)
+			}
+			if len(b) < 20 || !bytes.Equal(b[2:11], []byte{0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0}) || b[13] != 1 ||
+				binary.BigEndian.Uint16(b[14:16]) != tc.dpi || binary.BigEndian.Uint16(b[16:18]) != tc.dpi {
+				t.Fatalf("expected embedded JFIF density %d dpi", tc.dpi)
+			}
+		})
+	}
+
 	if u := req("export?id=sg-digital&kind=photo&unit=px&w=400&h=514&dpi=300&x=60&y=80&cw=600&ch=771&color=1", origin, imageBytes); u.Code != 200 {
 		t.Fatalf("valid Singapore crop failed: %d %s", u.Code, u.Body.String())
 	}

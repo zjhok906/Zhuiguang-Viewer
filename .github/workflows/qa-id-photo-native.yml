@@ -1,7 +1,7 @@
 name: Windows ID photo verification
 on:
   push:
-    branches: [qa/id-photo-dec13]
+    branches: [qa/id-photo-dec13, qa/id-photo-raster-dec15]
 permissions:
   contents: read
 jobs:

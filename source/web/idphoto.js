@@ -188,11 +188,14 @@ The Initial Developer and Original Developer of the Original Code is 张加辉 (
  function printPreview(){
   const root=$('Proof');root.replaceChildren();
   if(!dims())return 0;
-  const [w,h]=dims().map(v=>p().Unit==='px'?v*25.4/val('DPI'):v),[pw,ph]=paper[$('Paper').value],n=val('Count');
+  const dpi=val('DPI');if(!Number.isInteger(dpi)||dpi<150||dpi>600)return 0;
+  const px=v=>Math.round(v*dpi/25.4);
+  const [w,h]=dims().map(v=>p().Unit==='px'?v*25.4/dpi:v),[pw,ph]=paper[$('Paper').value],n=val('Count');
   const nc=Math.floor((pw+2+1e-9)/(w+2)),nr=Math.floor((ph+2+1e-9)/(h+2));
   if(!nc||!nr||!Number.isInteger(n)||n<1||n>100){root.textContent='纸张或份数不合适';return 0}
-  const count=Math.min(n,nc*nr),cols=Math.min(nc,count),rows=Math.ceil(count/cols),s=100/ph,x0=(pw-cols*w-(cols-1)*2)/2,y0=(ph-rows*h-(rows-1)*2)/2;
-  const sheet=document.createElement('div');sheet.className='id-proof-paper';sheet.style.width=pw*s+'px';sheet.style.height='100px';
+  const count=Math.min(n,nc*nr),cols=Math.min(nc,count),rows=Math.ceil(count/cols),x0=(pw-cols*w-(cols-1)*2)/2,y0=(ph-rows*h-(rows-1)*2)/2;
+  const pixelW=px(pw),pixelH=px(ph),tileW=px(w),tileH=px(h),s=100/pixelH;
+  const sheet=document.createElement('div');sheet.className='id-proof-paper';sheet.style.width=pixelW*s+'px';sheet.style.height='100px';
   let thumb=null;
   if(bitmap&&crop){
    const sample=document.createElement('canvas'),scale=100/Math.max(crop.w,crop.h);
@@ -203,7 +206,8 @@ The Initial Developer and Original Developer of the Original Code is 张加辉 (
   for(let i=0;i<count;i++){
    const tile=document.createElement(thumb?'canvas':'div');tile.className='id-proof-tile';
    if(thumb){tile.width=thumb.width;tile.height=thumb.height;tile.setAttribute('aria-hidden','true');tile.getContext('2d').drawImage(thumb,0,0);}
-   Object.assign(tile.style,{left:(x0+(i%cols)*(w+2))*s+'px',top:(y0+Math.floor(i/cols)*(h+2))*s+'px',width:w*s+'px',height:h*s+'px'});sheet.append(tile);
+   const left=clamp(px(x0+(i%cols)*(w+2)),0,pixelW-tileW),top=clamp(px(y0+Math.floor(i/cols)*(h+2)),0,pixelH-tileH);
+   Object.assign(tile.style,{left:left*s+'px',top:top*s+'px',width:tileW*s+'px',height:tileH*s+'px'});sheet.append(tile);
   }
   root.append(sheet,document.createTextNode(n>count?'　当前纸张最多 '+count+' 份':'　'+count+' 份 · 以实际尺寸出片'));return n<=count?n:0;
  }
