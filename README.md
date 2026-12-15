@@ -4,7 +4,7 @@
 
 拍完一场活动，最费手的往往是把相似的照片一张张看完，再挑一批交付。追光是为这段工作做的专业看图软件：看大图不打断翻片，选中不用另存，选完一次复制。**我想做的，是让摄影师从第一张翻到最后一张，都觉得这款看图软件好用。**
 
-**[下载追光看图 · Windows 64 位免安装](https://github.com/zjhok906/Zhuiguang-Viewer/releases/tag/v0.28.0)**  
+**[下载追光看图 · Windows 64 位免安装](https://github.com/zjhok906/Zhuiguang-Viewer/releases/tag/v0.28.1)**  
 [图文使用手册](docs/使用指南.md) · [版本说明](https://github.com/zjhok906/Zhuiguang-Viewer/releases) · [查看源码](source)
 
 ## 01｜先看清，再决定留不留
