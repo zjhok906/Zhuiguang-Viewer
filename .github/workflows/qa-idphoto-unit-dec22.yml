@@ -104,6 +104,8 @@ jobs:
           if($code -eq 0){throw 'Baseline unexpectedly passed; no defect reproduction'}
           if($log -notmatch 'UNIT_REGRESSION_STARTED' -or $log -notmatch 'UNIT_DEFECT:'){throw 'Baseline failed before or outside the target assertion; inconclusive'}
           Write-Output "Confirmed original unit defect exit=$code"
+          # The expected Node failure was validated above. Do not leak its exit code into the GitHub step.
+          exit 0
       - name: Actual candidate Windows entry point, both unit exports and approvals
         run: |
           $ErrorActionPreference='Stop'
