@@ -149,6 +149,8 @@ jobs:
           $env:CGO_ENABLED='0'
           $hash=$env:ZG_BIN_SHA256
           $ref='3b93f89451fcc171eb1b5f492678315d103a0ba0'
+          function Sha($p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
+          $env:ZG_FIXTURE_DIR="$root/samples"
           $src="$root/source-candidate.zip"
           git -C "$env:GITHUB_WORKSPACE" archive --format=zip --output="$src" --prefix=Zhuiguang-candidate/ $ref -- source LICENSE BUILD.md README.md
           if($LASTEXITCODE -ne 0){throw 'Source reconstruction archive failed'}
