@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -14,7 +15,7 @@ REPO = "https://github.com/zjhok906/Zhuiguang-Viewer"
 OLD_W = "780637b2daa322e552fdb0d2ac56ddfb1e90e882c7a61a06e371f6dbae80d57c"
 OLD_S = "cc162fc3f590ad16836fb59cb85c3279188d19399b2d476249b94b323d558ecf"
 OLD_PE = "ca4e673ee7fd5b46adff27e09bf4c9353b5e5be44b51d62f6961868ca04fec31"
-PE = "f4e6d1a52a2719041350fd877ff439bdecb5645ce96b7865d7e0ac6356ed83c8"
+PE = "4c3060bea22dc07088442fd559e263d4da11c0495a9b39c9535e2fcd3aed90fc"  # Prior clean LF measurement; must reproduce.
 ID_BLOB = "3f940e7c167e5dde5116ee1db94b6ccde7a18d27"
 VERIFY = "3b93f89451fcc171eb1b5f492678315d103a0ba0"
 REVIEWED = "9c2d2e90e24a0ed5fa4394eb31b63c86052164ef"
@@ -150,7 +151,7 @@ def main():
     for a in ("root", "repo", "old_windows", "old_source", "tracked_archive", "compiled_pe", "report_template"):
         pa.add_argument(a, type=Path)
     a = pa.parse_args()
-    for path, expected in ((a.old_windows, OLD_W), (a.old_source, OLD_S), (a.compiled_pe, PE)):
+    for path, expected in ((a.old_windows, OLD_W), (a.old_source, OLD_S)):
         require(file_sha(path) == expected, f"SHA-256 mismatch: {path.name}")
     head = subprocess.check_output(["git", "-C", str(a.repo), "rev-parse", "HEAD"], text=True).strip()
     require(head == REVIEWED, f"Wrong reviewed release tree commit: {head}")
@@ -184,6 +185,28 @@ def main():
         require(FULL in readme.decode() and SHA_COMMAND in build.decode(), "README QA link or proved BUILD command missing")
         require("0.28.2" in release_notes.decode() and FULL in release_notes.decode(), "Release note identity/evidence missing")
         pinned_blobs = {p:t[p][1] for p in select}
+    dest_source, dest_windows = a.root/"reopened-source", a.root/"reopened-windows"
+    with zipfile.ZipFile(src) as z:
+        index = audited_index(z)
+        require(set(index) == {NEW_PREFIX+p for p in select}, "Final source archive membership mismatch")
+        for p in sorted(select):
+            require(git_blob(z.read(NEW_PREFIX+p)) == pinned_blobs[p], f"Reopened source blob changed: {p}")
+        verified_extract(z,index,dest_source)
+    # The only PE producer is the verified extraction of the final LF Source ZIP.
+    require(not a.compiled_pe.exists(), "Refuse to reuse a pre-existing PE")
+    source_dir = dest_source / NEW_PREFIX.rstrip("/") / "source"
+    for p in sorted(select):
+        require(git_blob((dest_source / NEW_PREFIX.rstrip("/") / p).read_bytes()) == pinned_blobs[p],
+                f"On-disk LF build input changed: {p}")
+    goenv = {**os.environ, "GOOS":"windows", "GOARCH":"amd64", "CGO_ENABLED":"0", "GOTOOLCHAIN":"local"}
+    version = subprocess.check_output(["go","version"],cwd=source_dir,env=goenv,text=True).strip()
+    require(version.startswith("go version go1.24.13 "), f"Wrong Go toolchain: {version}")
+    print(f"FORMAL_LF_SOURCE_SHA256={file_sha(src)} INPUTS={len(select)} {version}",flush=True)
+    subprocess.run(["go","build","-buildvcs=false","-trimpath","-ldflags=-H windowsgui -s -w",
+                    "-o",str(a.compiled_pe.resolve()),"."],cwd=source_dir,env=goenv,check=True)
+    actual = file_sha(a.compiled_pe)
+    require(actual == PE, f"Strict LF PE reproducibility check failed: measured {actual}, expected {PE}")
+    print(f"FORMAL_LF_REBUILT_PE_SHA256={actual} (reproduces independent prior LF measurement)",flush=True)
     win_readme = readme.replace(b"(source)", f"({SOURCE_LINK})".encode(), 1)
     require(win_readme != readme and SOURCE_LINK in win_readme.decode(), "Portable README complete-source link missing")
     win_report = a.report_template.read_bytes()
@@ -202,13 +225,6 @@ def main():
                     write_bytes(out,p,overlay[p])
                 else:
                     stream_member(old,index[p],out,p)
-    dest_source, dest_windows = a.root/"reopened-source", a.root/"reopened-windows"
-    with zipfile.ZipFile(src) as z:
-        index = audited_index(z)
-        require(set(index) == {NEW_PREFIX+p for p in select}, "Final source archive membership mismatch")
-        for p in sorted(select):
-            require(git_blob(z.read(NEW_PREFIX+p)) == pinned_blobs[p], f"Reopened source blob changed: {p}")
-        verified_extract(z,index,dest_source)
     with zipfile.ZipFile(win) as z:
         index = audited_index(z)
         require(set(index) == set(old_inventory), "Final Windows member paths differ")
@@ -221,7 +237,7 @@ def main():
         verified_extract(z,index,dest_windows)
     checksum = f"{file_sha(win)}  {WIN_NAME}\n{file_sha(src)}  {SRC_NAME}\n"
     (package/"SHA256SUMS.txt").write_bytes(checksum.encode("ascii"))
-    manifest = {"commit":head,"verified_runtime":VERIFY,"exe_sha256":PE,"correction_blob":ID_BLOB,
+    manifest = {"commit":head,"prior_runtime_source_tree":VERIFY,"built_from":"final LF Source ZIP extraction","exe_sha256":PE,"correction_blob":ID_BLOB,
                 "windows_change_allowlist":sorted(PORTABLE_ALLOWED),"windows_changed":sorted(changed),
                 "windows_paths":now,"source_git_blobs":pinned_blobs}
     (a.root/"path-audit.json").write_text(json.dumps(manifest,indent=2,ensure_ascii=False),encoding="utf-8")

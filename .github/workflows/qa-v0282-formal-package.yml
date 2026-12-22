@@ -1,4 +1,4 @@
-name: QA only - verify exact release packages v0.28.2
+name: QA only - canonical LF release candidate v0.28.2
 on:
   push:
     branches: [qa/viewer-v0282-package-gate-dec22]
@@ -14,13 +14,13 @@ env:
   PYTHONUTF8: '1'
   ZG_REVIEWED: '9c2d2e90e24a0ed5fa4394eb31b63c86052164ef'
   ZG_VERIFIED_RUNTIME: '3b93f89451fcc171eb1b5f492678315d103a0ba0'
-  ZG_BIN_SHA256: 'f4e6d1a52a2719041350fd877ff439bdecb5645ce96b7865d7e0ac6356ed83c8'
+  ZG_BIN_SHA256: '4c3060bea22dc07088442fd559e263d4da11c0495a9b39c9535e2fcd3aed90fc'
   ZG_SOURCE_BLOB: '3f940e7c167e5dde5116ee1db94b6ccde7a18d27'
 jobs:
   verify:
     if: github.ref == 'refs/heads/qa/viewer-v0282-package-gate-dec22'
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: pwsh
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build exact PE and validate ZIPs reconstructed from official layouts
+      - name: Build final LF Source ZIP, compile it, then build and reopen final Windows ZIP
         run: |
           $ErrorActionPreference='Stop'
           $root=Join-Path $env:RUNNER_TEMP 'zg-v0282-formal-qa'
@@ -62,12 +62,6 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Reviewed source tree differs from already-tested runtime'}
           git -c core.autocrlf=false -c core.eol=lf -C "$candidate" archive --format=zip --output="$root/tracked.zip" $env:ZG_REVIEWED
           if($LASTEXITCODE -ne 0){throw 'Git archive of exact reviewed tree failed'}
-          $env:CGO_ENABLED='0'
-          Push-Location "$candidate/source"
-          try{
-            go build -buildvcs=false -trimpath -ldflags='-H windowsgui -s -w' -o "$root/compiled.exe" .
-            if($LASTEXITCODE -ne 0){throw 'Reviewed source failed to build'}
-          } finally {Pop-Location}
           Invoke-WebRequest 'https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.28.1/Zhuiguang-v0.28.1-Windows-x64.zip' -OutFile "$root/old-windows.zip"
           Invoke-WebRequest 'https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.28.1/Zhuiguang-v0.28.1-Source.zip' -OutFile "$root/old-source.zip"
           python "$qa/pack_v0282.py" "$root" "$candidate" "$root/old-windows.zip" "$root/old-source.zip" "$root/tracked.zip" "$root/compiled.exe" "$qa/便携版测试说明-v0.28.2.md"
@@ -77,56 +71,107 @@ jobs:
           Add-Content $env:GITHUB_ENV "ZG_FINAL_EXTRACT=$root/reopened-windows"
           Add-Content $env:GITHUB_ENV "ZG_BIN=$root/reopened-windows/追光看图.exe"
 
-      - name: Reproduce exact shipped PE using the reopened formal source ZIP
+      - name: Check final LF PE entry, unit/PSD smoke, and full Windows callbacks
+        timeout-minutes: 22
         run: |
           $ErrorActionPreference='Stop'
           $root=$env:ZG_PKG_ROOT
           $src="$root/reopened-source/Zhuiguang-v0.28.2-Source/source"
-          $env:CGO_ENABLED='0'
-          Push-Location $src
-          try {
-            go build -buildvcs=false -trimpath -ldflags='-H windowsgui -s -w' -o "$root/rebuilt-from-source.exe" .
-            if($LASTEXITCODE -ne 0){throw 'Reopened formal source bundle is not buildable'}
-          } finally {Pop-Location}
-          $actual=(Get-FileHash -LiteralPath "$root/rebuilt-from-source.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          if($actual -ne $env:ZG_BIN_SHA256){throw "Reopened formal source did not reproduce its shipped PE: $actual"}
-          "REOPENED_SOURCE_REPRODUCED_PE=$actual"
-
-      - name: Launch from final Windows extraction and check visible attribution and unit export
-        timeout-minutes: 8
-        run: |
-          $ErrorActionPreference='Stop'
-          $root=$env:ZG_PKG_ROOT
-          $src="$root/reopened-source/Zhuiguang-v0.28.2-Source/source"
-          $env:ZG_CHROME="${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          if(!(Test-Path -LiteralPath $env:ZG_CHROME)){throw 'No Edge browser on the runner'}
-          New-Item -ItemType Directory -Path "$root/node","$root/samples" | Out-Null
+          $qa=Join-Path $env:GITHUB_WORKSPACE 'qa-gate'
+          $env:ZG_TEST_EDGE="${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if(!(Test-Path -LiteralPath $env:ZG_TEST_EDGE)){throw 'Windows Edge missing'}
+          $env:ZG_CHROME=$env:ZG_TEST_EDGE
+          $env:ZG_TEST_PHOTOCRAFT='bundled'
+          $env:ZG_ID_GROUP="$root/samples/group.jpg"
+          $env:ZG_FIXTURE_DIR="$root/samples"
+          New-Item -ItemType Directory -Path "$root/node","$root/samples","$root/proof" | Out-Null
           npm install --prefix "$root/node" --no-save --ignore-scripts playwright@1.62.1
           if($LASTEXITCODE -ne 0){throw 'Playwright npm setup failed'}
           $env:NODE_PATH="$root/node/node_modules"
-          $env:ZG_FIXTURE_DIR="$root/samples"
           Push-Location $src
-          try{
-            $pigo=go mod download -json github.com/esimov/pigo@v1.4.6 | ConvertFrom-Json
-            if($LASTEXITCODE -ne 0 -or !$pigo.Dir){throw 'Public fixture module unavailable'}
-          } finally {Pop-Location}
-          $env:ZG_FIXTURE=Join-Path $pigo.Dir 'testdata/sample.jpg'
-          if((Get-FileHash -LiteralPath $env:ZG_FIXTURE).Hash.ToLowerInvariant() -ne '09ee4f7085e1eee6f48d3a2b11791c4c008e2dc0c6b2b2462067104e3030915e'){throw 'Public fixture mismatch'}
-          python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
-          if($LASTEXITCODE -ne 0){throw 'Pillow setup failed'}
-          @'
+          try {
+            if(Test-Path build){throw 'Unexpected build directory in reopened Source ZIP'}
+            New-Item -ItemType Directory -Path build | Out-Null
+            New-Item -ItemType Junction -Path build/win -Target $env:ZG_FINAL_EXTRACT | Out-Null
+            $linked=(Get-FileHash -LiteralPath 'build/win/追光看图.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+            if($linked -ne $env:ZG_BIN_SHA256){throw 'Legacy test paths do not resolve to the reopened final PE'}
+            $env:CGO_ENABLED='0'
+            $env:GOTOOLCHAIN='local'
+            go test -count=1 -buildvcs=false ./...
+            if($LASTEXITCODE -ne 0){throw 'Go regression against the reopened LF source failed'}
+            $env:ZG_FIXTURE=(go mod download -json github.com/esimov/pigo@v1.4.6 | ConvertFrom-Json).Dir
+            if($LASTEXITCODE -ne 0 -or !$env:ZG_FIXTURE){throw 'Missing fixture module'}
+            $env:ZG_FIXTURE=Join-Path $env:ZG_FIXTURE 'testdata/sample.jpg'
+            if((Get-FileHash $env:ZG_FIXTURE).Hash -ne '09ee4f7085e1eee6f48d3a2b11791c4c008e2dc0c6b2b2462067104e3030915e'){throw 'Fixture mismatch'}
+            python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+            if($LASTEXITCODE -ne 0){throw 'Pillow setup failed'}
+            @'
           import os
           from pathlib import Path
           from PIL import Image
-          image = Image.open(os.environ['ZG_FIXTURE']).convert('RGB')
-          base = Image.new('RGB', (1600, 2300), (225, 228, 235))
-          base.paste(image.resize((960, 1200), Image.Resampling.LANCZOS), (320, 400))
-          base.save(Path(os.environ['ZG_FIXTURE_DIR'])/'single.jpg', quality=94)
+          source = Image.open(os.environ['ZG_FIXTURE']).convert('RGB')
+          tile = source.resize((960, 1200), Image.Resampling.LANCZOS)
+          dest = Path(os.environ['ZG_FIXTURE_DIR'])
+          single = Image.new('RGB', (1600, 2300), (225, 228, 235))
+          single.paste(tile, (320, 400))
+          single.save(dest/'single.jpg', quality=94)
+          group = Image.new('RGB', (2800, 2100), (225, 228, 235))
+          group.paste(tile, (300, 360))
+          group.paste(tile, (1550, 460))
+          group.save(dest/'group.jpg', quality=94)
           '@ | python -
-          if($LASTEXITCODE -ne 0){throw 'Public fixture creation failed'}
-          node "$env:GITHUB_WORKSPACE/qa-gate/package/qa-v0282-extracted-entry.cjs" "$root/samples/single.jpg"
-          if($LASTEXITCODE -ne 0){throw 'Reopened portable entry or CPAL attribution failed'}
-          node "$src/qa-idphoto-units-windows.cjs" "$root/samples/single.jpg"
-          if($LASTEXITCODE -ne 0){throw 'Reopened portable unit/crop/export test failed'}
-          if((Get-FileHash -LiteralPath $env:ZG_BIN -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:ZG_BIN_SHA256){throw 'Shipped PE changed during smoke'}
-          "QA only: no artifact upload, no tag or publication. Real --serve entry, not shell/default-association testing."
+            if($LASTEXITCODE -ne 0){throw 'Fixture composition failed'}
+            node "$qa/package/qa-v0282-extracted-entry.cjs" "$root/samples/single.jpg"
+            if($LASTEXITCODE -ne 0){throw 'Reopened final PE entry or visible CPAL attribution failed'}
+            node "$qa/qa-psd-mixed-gate.cjs" "$root/samples/single.jpg"
+            if($LASTEXITCODE -ne 0){throw 'Reopened final PE PSD and JPEG mixed batch regression'}
+            node qa-idphoto-units-windows.cjs "$root/samples/single.jpg"
+            if($LASTEXITCODE -ne 0){throw 'Reopened final PE unit/crop/MCP regression'}
+            $bundle=Join-Path $env:ZG_FINAL_EXTRACT 'codecs/matting'
+            $models=@{
+              'ort.wasm.min.js'='65e09376df69107e881b5c34d2d37aed333a366b6d941073ec518168e269b87d'
+              'ort-wasm-simd-threaded.mjs'='30dd851d9c00622940500f71ddd2ff8820c5cb65270816080175b958705385a8'
+              'ort-wasm-simd-threaded.wasm'='71aef04959c5c1b6de461b6538e2058e306610034a85aad2742d0c7fd4533fe4'
+              'modnet-portrait.onnx'='07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9'
+            }
+            foreach($f in $models.Keys){if((Get-FileHash "$bundle/$f").Hash -ne $models[$f]){throw "Asset hash mismatch: $f"}}
+            Invoke-WebRequest 'https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/astronaut.png' -OutFile "$root/samples/nasa.png"
+            if((Get-FileHash "$root/samples/nasa.png").Hash -ne '88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5'){throw 'Public matte photo hash mismatch'}
+            @'
+          from pathlib import Path
+          from PIL import Image
+          import os
+          p=Path(os.environ['ZG_FIXTURE_DIR'])
+          im=Image.open(p/'nasa.png').convert('RGB').crop((105,0,350,306)).resize((980,1224),Image.Resampling.LANCZOS)
+          canvas=Image.new('RGB',(1400,1670),(201,193,180))
+          canvas.paste(im,(188,220))
+          canvas.save(p/'NASA-demo.jpg',quality=94)
+          '@ | python -
+            if($LASTEXITCODE -ne 0){throw 'Matte test photo preparation failed'}
+            $env:ZG_TEST_DECODER_FIXTURE="$root/samples/decoder-fixture.tif"
+            [IO.File]::WriteAllBytes($env:ZG_TEST_DECODER_FIXTURE,[Convert]::FromBase64String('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'))
+            node qa-idphoto.cjs "$root/samples/single.jpg"
+            if($LASTEXITCODE -ne 0){throw 'Certificate workflow failed'}
+            $nikon=@{
+              '6617'='c13a8675294456b9c979e6c1e556951654f35377b2870af2874bfb556f21ce40'
+              '6616'='82df041542b8d328738443bb5ff3373b396e406ecc8cbe7dc3b35252790c53e7'
+              '6618'='ea8b093cd11c946c5eeb501b775859e8e617ce1d79577abc41b233c339e4004c'
+            }
+            foreach($id in $nikon.Keys){
+              $f="$root/samples/$id.NEF"
+              Invoke-WebRequest "https://raw.pixls.us/getfile.php/$id/nice/Nikon%20-%20Z%208%20-%208bit%208bit%20compressed%20%283%3A2%29.NEF" -OutFile $f
+              if((Get-FileHash $f).Hash -ne $nikon[$id]){throw "Nikon sample hash mismatch: $id"}
+            }
+            $env:ZG_RAW_QA_SCREENSHOT="$root/proof/raw-batch.png"
+            node qa-raw-batch.cjs $env:ZG_BIN "$root/samples" $env:ZG_TEST_EDGE snapshot
+            if($LASTEXITCODE -ne 0){throw 'Combined native RAW workflow failed'}
+            node qa-id-matte.cjs "$root/samples/NASA-demo.jpg" "$root/proof/id-photo-matte.png"
+            if($LASTEXITCODE -ne 0){throw 'Offline person matting workflow failed'}
+            foreach($f in @('qa-workflow.cjs','qa-replace.cjs','qa-control.cjs','qa-studio.cjs','qa-model.cjs','qa-buttons.cjs','qa-menus.cjs')){
+              Write-Output "RUN $f"
+              node $f "$root/samples/single.jpg"
+              if($LASTEXITCODE -ne 0){throw "FAILED $f"}
+            }
+            if((Get-FileHash -LiteralPath $env:ZG_BIN).Hash.ToLowerInvariant() -ne $env:ZG_BIN_SHA256){throw 'Reopened PE changed during QA'}
+            Write-Output 'FINAL LF WINDOWS GATE PASSED (actual reopened final PE; no registry change or external model test; QA only; no upload)'
+          } finally {Pop-Location}
