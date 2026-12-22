@@ -60,7 +60,7 @@ jobs:
           }
           git -C "$candidate" diff --quiet $env:ZG_VERIFIED_RUNTIME HEAD -- source
           if($LASTEXITCODE -ne 0){throw 'Reviewed source tree differs from already-tested runtime'}
-          git -C "$candidate" archive --format=zip --output="$root/tracked.zip" $env:ZG_REVIEWED
+          git -c core.autocrlf=false -c core.eol=lf -C "$candidate" archive --format=zip --output="$root/tracked.zip" $env:ZG_REVIEWED
           if($LASTEXITCODE -ne 0){throw 'Git archive of exact reviewed tree failed'}
           $env:CGO_ENABLED='0'
           Push-Location "$candidate/source"
