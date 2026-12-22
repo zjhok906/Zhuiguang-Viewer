@@ -12,7 +12,7 @@ jobs:
     env:
       # Run the narrow re-extracted PE/PSD smoke first on this branch.
       # Turn true only after the smoke passes and its inventory is reviewed.
-      ZG_RUN_FULL: 'false'
+      ZG_RUN_FULL: 'true'
     defaults:
       run:
         shell: pwsh
