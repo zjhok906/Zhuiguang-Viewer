@@ -1,0 +1,132 @@
+name: QA only - verify exact release packages v0.28.2
+on:
+  push:
+    branches: [qa/viewer-v0282-package-gate-dec22]
+    paths:
+      - '.github/workflows/qa-v0282-formal-package.yml'
+      - 'qa-gate/package/**'
+permissions:
+  contents: read
+concurrency:
+  group: viewer-v0282-package-verification
+  cancel-in-progress: false
+env:
+  PYTHONUTF8: '1'
+  ZG_REVIEWED: '9c2d2e90e24a0ed5fa4394eb31b63c86052164ef'
+  ZG_VERIFIED_RUNTIME: '3b93f89451fcc171eb1b5f492678315d103a0ba0'
+  ZG_BIN_SHA256: 'f4e6d1a52a2719041350fd877ff439bdecb5645ce96b7865d7e0ac6356ed83c8'
+  ZG_SOURCE_BLOB: '3f940e7c167e5dde5116ee1db94b6ccde7a18d27'
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/qa/viewer-v0282-package-gate-dec22'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '${{ env.ZG_REVIEWED }}'
+          fetch-depth: 0
+          path: release-candidate
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.13'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build exact PE and validate ZIPs reconstructed from official layouts
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'zg-v0282-formal-qa'
+          $candidate=Join-Path $env:GITHUB_WORKSPACE 'release-candidate'
+          $qa=Join-Path $env:GITHUB_WORKSPACE 'qa-gate/package'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $actual=(git -C "$candidate" rev-parse HEAD).Trim()
+          if($LASTEXITCODE -ne 0 -or $actual -ne $env:ZG_REVIEWED){throw 'Wrong reviewed source commit'}
+          git -C "$candidate" cat-file -e "$($env:ZG_VERIFIED_RUNTIME)^{commit}"
+          if($LASTEXITCODE -ne 0){
+            git -C "$candidate" fetch --no-tags origin $env:ZG_VERIFIED_RUNTIME
+            if($LASTEXITCODE -ne 0){throw 'Could not resolve already-tested runtime commit'}
+          }
+          git -C "$candidate" diff --quiet $env:ZG_VERIFIED_RUNTIME HEAD -- source
+          if($LASTEXITCODE -ne 0){throw 'Reviewed source tree differs from already-tested runtime'}
+          git -C "$candidate" archive --format=zip --output="$root/tracked.zip" $env:ZG_REVIEWED
+          if($LASTEXITCODE -ne 0){throw 'Git archive of exact reviewed tree failed'}
+          $env:CGO_ENABLED='0'
+          Push-Location "$candidate/source"
+          try{
+            go build -buildvcs=false -trimpath -ldflags='-H windowsgui -s -w' -o "$root/compiled.exe" .
+            if($LASTEXITCODE -ne 0){throw 'Reviewed source failed to build'}
+          } finally {Pop-Location}
+          Invoke-WebRequest 'https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.28.1/Zhuiguang-v0.28.1-Windows-x64.zip' -OutFile "$root/old-windows.zip"
+          Invoke-WebRequest 'https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.28.1/Zhuiguang-v0.28.1-Source.zip' -OutFile "$root/old-source.zip"
+          python "$qa/pack_v0282.py" "$root" "$candidate" "$root/old-windows.zip" "$root/old-source.zip" "$root/tracked.zip" "$root/compiled.exe" "$qa/便携版测试说明-v0.28.2.md"
+          if($LASTEXITCODE -ne 0){throw 'Packaging, re-extraction or membership check failed'}
+          Get-Content -LiteralPath "$root/packages/SHA256SUMS.txt"
+          Add-Content $env:GITHUB_ENV "ZG_PKG_ROOT=$root"
+          Add-Content $env:GITHUB_ENV "ZG_FINAL_EXTRACT=$root/reopened-windows"
+          Add-Content $env:GITHUB_ENV "ZG_BIN=$root/reopened-windows/追光看图.exe"
+
+      - name: Reproduce exact shipped PE using the reopened formal source ZIP
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=$env:ZG_PKG_ROOT
+          $src="$root/reopened-source/Zhuiguang-v0.28.2-Source/source"
+          $env:CGO_ENABLED='0'
+          Push-Location $src
+          try {
+            go build -buildvcs=false -trimpath -ldflags='-H windowsgui -s -w' -o "$root/rebuilt-from-source.exe" .
+            if($LASTEXITCODE -ne 0){throw 'Reopened formal source bundle is not buildable'}
+          } finally {Pop-Location}
+          $actual=(Get-FileHash -LiteralPath "$root/rebuilt-from-source.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($actual -ne $env:ZG_BIN_SHA256){throw "Reopened formal source did not reproduce its shipped PE: $actual"}
+          "REOPENED_SOURCE_REPRODUCED_PE=$actual"
+
+      - name: Launch from final Windows extraction and check visible attribution and unit export
+        timeout-minutes: 8
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=$env:ZG_PKG_ROOT
+          $src="$root/reopened-source/Zhuiguang-v0.28.2-Source/source"
+          $env:ZG_CHROME="${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if(!(Test-Path -LiteralPath $env:ZG_CHROME)){throw 'No Edge browser on the runner'}
+          New-Item -ItemType Directory -Path "$root/node","$root/samples" | Out-Null
+          npm install --prefix "$root/node" --no-save --ignore-scripts playwright@1.62.1
+          if($LASTEXITCODE -ne 0){throw 'Playwright npm setup failed'}
+          $env:NODE_PATH="$root/node/node_modules"
+          $env:ZG_FIXTURE_DIR="$root/samples"
+          Push-Location $src
+          try{
+            $pigo=go mod download -json github.com/esimov/pigo@v1.4.6 | ConvertFrom-Json
+            if($LASTEXITCODE -ne 0 -or !$pigo.Dir){throw 'Public fixture module unavailable'}
+          } finally {Pop-Location}
+          $env:ZG_FIXTURE=Join-Path $pigo.Dir 'testdata/sample.jpg'
+          if((Get-FileHash -LiteralPath $env:ZG_FIXTURE).Hash.ToLowerInvariant() -ne '09ee4f7085e1eee6f48d3a2b11791c4c008e2dc0c6b2b2462067104e3030915e'){throw 'Public fixture mismatch'}
+          python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+          if($LASTEXITCODE -ne 0){throw 'Pillow setup failed'}
+          @'
+          import os
+          from pathlib import Path
+          from PIL import Image
+          image = Image.open(os.environ['ZG_FIXTURE']).convert('RGB')
+          base = Image.new('RGB', (1600, 2300), (225, 228, 235))
+          base.paste(image.resize((960, 1200), Image.Resampling.LANCZOS), (320, 400))
+          base.save(Path(os.environ['ZG_FIXTURE_DIR'])/'single.jpg', quality=94)
+          '@ | python -
+          if($LASTEXITCODE -ne 0){throw 'Public fixture creation failed'}
+          node "$env:GITHUB_WORKSPACE/qa-gate/package/qa-v0282-extracted-entry.cjs" "$root/samples/single.jpg"
+          if($LASTEXITCODE -ne 0){throw 'Reopened portable entry or CPAL attribution failed'}
+          node "$src/qa-idphoto-units-windows.cjs" "$root/samples/single.jpg"
+          if($LASTEXITCODE -ne 0){throw 'Reopened portable unit/crop/export test failed'}
+          if((Get-FileHash -LiteralPath $env:ZG_BIN -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:ZG_BIN_SHA256){throw 'Shipped PE changed during smoke'}
+          "QA only: no artifact upload, no tag or publication. Real --serve entry, not shell/default-association testing."
