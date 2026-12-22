@@ -68,7 +68,7 @@
 - **Nikon Z8：** 无损压缩、高效率、高效率★ 三种 NEF 批量显影输出 8280 × 5520 的 16 位 TIFF，并核 ICC。其他机型另行验证。
 - **工作台：** 实际运行本地抠图、版面导出、作业找回、原位换图、助手 MCP 控制和导出授权；覆盖 205 项逻辑操作与 138 个菜单按钮。模型协议使用本机模拟服务，Windows 文件关联使用模拟注册表，不代表已接通外部模型或实际更改默认应用。
 
-[Windows 全套验收记录](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51018636820) · [v0.28.2 版本说明](https://github.com/zjhok906/Zhuiguang-Viewer/releases/tag/v0.28.2) · [对应完整源码 ZIP](https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.28.2/Zhuiguang-v0.28.2-Source.zip)
+[Windows 正式包全套验收记录](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51030900962) · [v0.28.2 版本说明](https://github.com/zjhok906/Zhuiguang-Viewer/releases/tag/v0.28.2) · [对应完整源码 ZIP](https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.28.2/Zhuiguang-v0.28.2-Source.zip)
 
 ## 开源许可
 

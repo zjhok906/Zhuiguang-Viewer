@@ -7,4 +7,4 @@
 - 模型测试为本机 OpenAI-compatible 协议模拟服务，未调用真实第三方模型；Windows 文件关联为模拟注册表。PSD 特殊图层、仅缩略图文件、其他 RAW 机型和实际打印机留边不在这次专项验证范围。
 - Windows x64 便携版请完整解压并保留 `codecs/` 与 `授权说明/`，再双击 `追光看图.exe`。完整源码和 SHA256 校验表与程序一同提供。
 
-[Windows 单位修正验收](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51012288938) · [Windows 全套验收](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51018636820) · [CPAL 1.0](LICENSE) · 商业合作：zhang_906@outlook.com
+[旧版单位缺陷复现（历史 QA）](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51012288938) · [Windows 正式包全套验收](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51030900962) · [CPAL 1.0](LICENSE) · 商业合作：zhang_906@outlook.com
