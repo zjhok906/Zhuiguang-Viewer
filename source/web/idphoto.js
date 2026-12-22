@@ -82,8 +82,8 @@ The Initial Developer and Original Developer of the Original Code is 张加辉 (
  const rawPreset=()=>presets.find(x=>x.ID===$('Preset').value)||presets.find(x=>x.ID==='custom')||{};
  const templateInput=()=>({Name:$('TemplateName').value.trim(),Unit:$('Unit').value,W:val('W'),H:val('H'),DPI:val('DPI'),HeadMin:val('HeadMin'),HeadMax:val('HeadMax'),TopMin:val('TopMin'),TopMax:val('TopMax'),Center:val('Center')});
  const p=()=>({...rawPreset(),...templateInput()});
- function templateError(){
-  const t=templateInput();if(!dims())return '成品尺寸有误';
+ function templateError(t=p()){
+  if(!dims(t))return '成品尺寸有误';
   if(!(t.Center>=25&&t.Center<=75))return '人物中心须在 25%–75%';
   if(!t.HeadMin&&!t.HeadMax&&!t.TopMin&&!t.TopMax)return '';
   return t.HeadMin>0&&t.HeadMin<=t.HeadMax&&t.TopMin>=0&&t.TopMin<=t.TopMax&&t.HeadMax+t.TopMax<t.H?'':'头高、留白范围不成立，不能用于自动取景';
@@ -94,7 +94,13 @@ The Initial Developer and Original Developer of the Original Code is 张加辉 (
   if(templates.length){const g=document.createElement('optgroup');g.label='我保存的证件照模板';for(const t of templates){const o=document.createElement('option');o.value='tpl:'+t.Name;o.textContent=t.Name;g.append(o)}$('Preset').append(g)}
   $('Preset').value=value;if(!$('Preset').value)$('Preset').value='custom';
  }
- function applyTemplate(t){for(const k of ['Unit','W','H','DPI','HeadMin','HeadMax','TopMin','TopMax','Center'])$(k).value=t[k]??'';$('TemplateName').value=t.Name||''}
+ const unitFields=['W','H','HeadMin','HeadMax','TopMin','TopMax'];
+ let unitBase=null;
+ function snapshotUnit(unit){
+  const display=Object.fromEntries(unitFields.map(k=>[k,String($(k).value)]));
+  return {unit,dpi:val('DPI'),display,origin:Object.fromEntries(unitFields.map(k=>[k,{unit,value:display[k]}]))};
+ }
+ function applyTemplate(t){for(const k of ['Unit',...unitFields,'DPI','Center'])$(k).value=t[k]??'';$('TemplateName').value=t.Name||'';unitBase=snapshotUnit($('Unit').value)}
  const blankTemplate=()=>({Name:'',Unit:'mm',W:33,H:48,DPI:300,Center:50});
  async function changeTemplate(method){
   const t=templateInput();
@@ -106,8 +112,8 @@ The Initial Developer and Original Developer of the Original Code is 张加辉 (
   }catch(e){msg(e.message,true)}finally{busy=false;render()}
  }
  const msg=(s,error=false)=>{$('Status').textContent=s;$('Status').dataset.error=String(error)};
- function dims(){
-  const t=p();if(t.ID){const {W:w,H:h,Unit:u}=t;
+ function dims(t=p()){
+  if(t.ID){const {W:w,H:h,Unit:u}=t;
    return u==='px'?(Number.isInteger(w)&&Number.isInteger(h)&&w>=120&&w<=2300&&h>=120&&h<=3500?[w,h]:null):w>=10&&w<=100&&h>=10&&h<=150?[w,h]:null}
 
   return t.W>0&&t.H>0?[t.W,t.H]:null;
@@ -283,9 +289,31 @@ The Initial Developer and Original Developer of the Original Code is 张加辉 (
  }
  $('Preset').onchange=()=>{applyPreset();reset();if(canFrame())auto();else if(source)msg('正在检查原照规格')};
  for(const k of ['W','H','HeadMin','HeadMax','TopMin','TopMax','Center'])$(k).onchange=()=>{reset();if(canFrame()&&landmarks)auto()};
- $('Unit').onchange=()=>{const t=templateInput(),factor=t.Unit==='px'?t.DPI/25.4:25.4/t.DPI;
-   for(const k of ['W','H','HeadMin','HeadMax','TopMin','TopMax']){if(!$(k).value)continue;$(k).value=t.Unit==='px'?Math.round(val(k)*factor):Number((val(k)*factor).toFixed(2));}
-   reset();if(canFrame()&&landmarks)auto();
+ $('Unit').onchange=()=>{
+  const t=p(),target=t.Unit,prev=unitBase;
+  if(!prev||prev.unit===target)return;
+  const current=snapshotUnit(prev.unit), before={...t,Unit:prev.unit};
+  const fromError=templateError(before);
+  const reject=reason=>{$('Unit').value=prev.unit;render();msg('未切换单位：'+reason+'；已保留原规格和取景。',true)};
+  if((target!=='px'&&target!=='mm')||!Number.isInteger(t.DPI)||t.DPI<150||t.DPI>600){reject('请先填写 150–600 之间的整数 DPI');return}
+  if(fromError){reject(fromError);return}
+  const converted={}, origin={};
+  for(const k of unitFields){
+   // An actual edit anchors only its field. A changed DPI keeps the current native unit fixed.
+   const source=prev.dpi===current.dpi&&prev.display[k]===current.display[k]?prev.origin[k]:current.origin[k];
+   origin[k]=source;
+   const v=Number(source.value);
+   converted[k]=!source.value||source.unit===target?source.value:
+    String(target==='px'?Math.round(v*t.DPI/25.4):Number((v*25.4/t.DPI).toFixed(2)));
+  }
+  const error=templateError({...t,...Object.fromEntries(unitFields.map(k=>[k,Number(converted[k])]))});
+  if(error){reject(error);return}
+  // Match the existing export crop check in source/idphoto_http.go.
+  const c=framed();
+  if(c&&Math.abs(c.cw-c.ch*Number(converted.W)/Number(converted.H))>1.01){reject('换算后的比例与现有取景框不匹配');return}
+  for(const k of unitFields)$(k).value=converted[k];
+  unitBase={unit:target,dpi:t.DPI,display:converted,origin};
+  render();msg('已切换显示单位，取景未改变。');
  };
  $('SaveTemplate').onclick=()=>void changeTemplate('POST');$('RemoveTemplate').onclick=()=>void changeTemplate('DELETE');
  $('Choose').onclick=()=>$('File').click();
@@ -295,6 +323,7 @@ The Initial Developer and Original Developer of the Original Code is 张加辉 (
  $('Guides').onclick=()=>{guides=!guides;$('Guides').setAttribute('aria-pressed',String(guides));$('Guides').textContent='参考线：'+(guides?'开':'关');preview()};
  $('Mark').onclick=()=>{marking=!marking;marked=[];canvas.dataset.mark=String(marking);$('Mark').setAttribute('aria-pressed',String(marking));msg(marking?'请先点头顶，再点下巴。':'已取消标记');preview()};
  $('Paper').onchange=$('Count').oninput=$('DPI').oninput=render;
+ $('DPI').onchange=()=>{if(unitBase&&unitBase.dpi!==val('DPI'))unitBase=snapshotUnit($('Unit').value);render()};
  $('Background').onchange=()=>{if(matte)compare=false;render()};
  $('Matte').onclick=matteRun;
  $('MatteCompare').onclick=()=>{compare=!compare;matteState(compare?'正在对照原图；保存将使用此原背景。':'正在预览抠图。');render()};
