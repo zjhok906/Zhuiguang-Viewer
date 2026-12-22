@@ -81,7 +81,6 @@ jobs:
           $env:ZG_TEST_EDGE="${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           if(!(Test-Path -LiteralPath $env:ZG_TEST_EDGE)){throw 'Windows Edge missing'}
           $env:ZG_CHROME=$env:ZG_TEST_EDGE
-          $env:ZG_TEST_PHOTOCRAFT='bundled'
           $env:ZG_ID_GROUP="$root/samples/group.jpg"
           $env:ZG_FIXTURE_DIR="$root/samples"
           New-Item -ItemType Directory -Path "$root/node","$root/samples","$root/proof" | Out-Null
@@ -97,8 +96,16 @@ jobs:
             if($linked -ne $env:ZG_BIN_SHA256){throw 'Legacy test paths do not resolve to the reopened final PE'}
             $env:CGO_ENABLED='0'
             $env:GOTOOLCHAIN='local'
-            go test -count=1 -buildvcs=false ./...
+            $pc=Join-Path $env:ZG_FINAL_EXTRACT 'codecs/photocraft-cli.exe'
+            if(!(Test-Path -LiteralPath $pc -PathType Leaf)){throw "Missing native PhotoCraft in reopened Windows package: $pc"}
+            $pc=(Resolve-Path -LiteralPath $pc).Path
+            $pcHash=(Get-FileHash -LiteralPath $pc -Algorithm SHA256).Hash.ToLowerInvariant()
+            if($pcHash -ne 'd8f8418cd896618dda44d313d6ab6deaf95a17c90aaedcbfacebf10b586f5849'){throw "Unexpected package PhotoCraft SHA: $pcHash"}
+            $env:ZG_TEST_PHOTOCRAFT=$pc
+            "GO_NATIVE_PHOTOCRAFT=$pc SHA256=$pcHash"
+            go test -v -count=1 -buildvcs=false ./...
             if($LASTEXITCODE -ne 0){throw 'Go regression against the reopened LF source failed'}
+            $env:ZG_TEST_PHOTOCRAFT='bundled'
             $env:ZG_FIXTURE=(go mod download -json github.com/esimov/pigo@v1.4.6 | ConvertFrom-Json).Dir
             if($LASTEXITCODE -ne 0 -or !$env:ZG_FIXTURE){throw 'Missing fixture module'}
             $env:ZG_FIXTURE=Join-Path $env:ZG_FIXTURE 'testdata/sample.jpg'
