@@ -1,4 +1,4 @@
-name: QA only - canonical LF release candidate v0.28.2
+name: Stage reviewed v0.28.2 draft after canonical Windows QA
 on:
   push:
     branches: [qa/viewer-v0282-package-gate-dec22]
@@ -12,13 +12,15 @@ concurrency:
   cancel-in-progress: false
 env:
   PYTHONUTF8: '1'
-  ZG_REVIEWED: '9c2d2e90e24a0ed5fa4394eb31b63c86052164ef'
+  ZG_REVIEWED: '82870f2f8f61bedb5d9a0720b560262b46de70af'
   ZG_VERIFIED_RUNTIME: '3b93f89451fcc171eb1b5f492678315d103a0ba0'
   ZG_BIN_SHA256: '4c3060bea22dc07088442fd559e263d4da11c0495a9b39c9535e2fcd3aed90fc'
   ZG_SOURCE_BLOB: '3f940e7c167e5dde5116ee1db94b6ccde7a18d27'
 jobs:
   verify:
     if: github.ref == 'refs/heads/qa/viewer-v0282-package-gate-dec22'
+    permissions:
+      contents: write
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
@@ -182,3 +184,77 @@ jobs:
             if((Get-FileHash -LiteralPath $env:ZG_BIN).Hash.ToLowerInvariant() -ne $env:ZG_BIN_SHA256){throw 'Reopened PE changed during QA'}
             Write-Output 'FINAL LF WINDOWS GATE PASSED (actual reopened final PE; no registry change or external model test; QA only; no upload)'
           } finally {Pop-Location}
+
+      - name: Stage only verified draft release and re-download each asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $repo='zjhok906/Zhuiguang-Viewer'
+          $tag='v0.28.2'
+          $previousMain='c96affaacb3b027af691406b88feb226ea48495c'
+          if($env:GITHUB_REPOSITORY -ne $repo -or $env:GITHUB_REF -ne 'refs/heads/qa/viewer-v0282-package-gate-dec22'){throw 'Wrong staging repository or branch'}
+          $meta=gh api "repos/$repo" | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $meta.private -ne $false -or $meta.default_branch -ne 'main'){throw 'Not the approved public repository'}
+          $main=gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha'
+          if($LASTEXITCODE -ne 0 -or $main -ne $previousMain){throw 'Main changed; do not stage'}
+          $local=(git -C "$env:GITHUB_WORKSPACE/release-candidate" rev-parse HEAD).Trim()
+          if($LASTEXITCODE -ne 0 -or $local -ne $env:ZG_REVIEWED){throw 'Reviewed checkout mismatch'}
+          $matches=gh api --paginate "repos/$repo/git/matching-refs/tags/$tag" --jq '.[] | select(.ref == "refs/tags/v0.28.2") | .ref'
+          if($LASTEXITCODE -ne 0 -or $matches){throw 'Existing tag or tag-list error; do not overwrite'}
+          $released=gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.28.2") | .id'
+          if($LASTEXITCODE -ne 0 -or $released){throw 'Existing release/draft or list error'}
+          $root=$env:ZG_PKG_ROOT
+          $p=Join-Path $root 'packages'
+          $names=@('Zhuiguang-v0.28.2-Windows-x64.zip','Zhuiguang-v0.28.2-Source.zip','SHA256SUMS.txt')
+          $localFiles=@{}
+          foreach($name in $names){
+            $file=Get-Item -LiteralPath (Join-Path $p $name)
+            $localFiles[$name]=@{size=$file.Length;sha=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+            "STAGE_LOCAL $name size=$($localFiles[$name].size) SHA256=$($localFiles[$name].sha)"
+          }
+          $lines=@(Get-Content -LiteralPath (Join-Path $p 'SHA256SUMS.txt') | Where-Object {$_ -ne ''})
+          if($lines.Count -ne 2){throw 'Unexpected SHA table shape'}
+          foreach($name in $names[0..1]){
+            if(@($lines | Where-Object {$_ -eq "$($localFiles[$name].sha)  $name"}).Count -ne 1){throw "SHA table mismatch: $name"}
+          }
+          if((Get-FileHash -LiteralPath $env:ZG_BIN -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:ZG_BIN_SHA256){throw 'Final tested PE changed'}
+          gh api --method POST "repos/$repo/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:ZG_REVIEWED" | Out-Null
+          if($LASTEXITCODE -ne 0){throw 'Tag create failed; stop without deleting anything'}
+          $actual=gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha'
+          if($LASTEXITCODE -ne 0 -or $actual -ne $env:ZG_REVIEWED){throw 'Tag SHA mismatch'}
+          $notes=Join-Path $root 'reopened-source/Zhuiguang-v0.28.2-Source/RELEASE-NOTES-0.28.2.md'
+          gh release create $tag --draft --verify-tag --latest=false --repo $repo --notes-file $notes --title '追光看图 v0.28.2｜证件照单位切换与取景精度修正'
+          if($LASTEXITCODE -ne 0){throw 'Draft create failed; verify remote before retry'}
+          $assetPaths=@($names | ForEach-Object {Join-Path $p $_})
+          gh release upload $tag @assetPaths --repo $repo
+          if($LASTEXITCODE -ne 0){throw 'Upload failed; draft retained without overwrite'}
+          $draftLines=gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.28.2")'
+          if($LASTEXITCODE -ne 0 -or !$draftLines){throw 'Draft readback failed'}
+          $draft=($draftLines -join "`n") | ConvertFrom-Json
+          if($draft.draft -ne $true -or $draft.tag_name -ne $tag -or !$draft.id){throw 'Unexpected release state'}
+          $assets=@(gh api "repos/$repo/releases/$($draft.id)/assets?per_page=100" | ConvertFrom-Json)
+          if($LASTEXITCODE -ne 0 -or $assets.Count -ne 3){throw 'Unexpected asset inventory'}
+          foreach($name in $names){
+            $asset=@($assets | Where-Object {$_.name -eq $name})
+            if($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or $asset[0].size -ne $localFiles[$name].size){throw "Asset metadata mismatch: $name"}
+            if($asset[0].digest -and $asset[0].digest -ne "sha256:$($localFiles[$name].sha)"){throw "Server digest mismatch: $name"}
+            "STAGE_ASSET $name id=$($asset[0].id) size=$($asset[0].size) digest=$($asset[0].digest)"
+          }
+          $verify=Join-Path $root 'draft-download-verification'
+          New-Item -ItemType Directory -Path $verify | Out-Null
+          gh release download $tag --repo $repo --dir $verify
+          if($LASTEXITCODE -ne 0){throw 'Draft asset download failed'}
+          foreach($name in $names){
+            $copy=Get-Item -LiteralPath (Join-Path $verify $name)
+            $hash=(Get-FileHash -LiteralPath $copy.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if($copy.Length -ne $localFiles[$name].size -or $hash -ne $localFiles[$name].sha){throw "Downloaded asset differs: $name"}
+            "STAGE_READBACK $name SHA256=$hash"
+          }
+          $mainRecheck=gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha'
+          if($LASTEXITCODE -ne 0 -or $mainRecheck -ne $previousMain){throw 'Main changed during staging; keep draft unpublished'}
+          $tagRecheck=gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha'
+          if($LASTEXITCODE -ne 0 -or $tagRecheck -ne $env:ZG_REVIEWED){throw 'Tag changed during staging; keep draft unpublished'}
+          $still=gh api "repos/$repo/releases/$($draft.id)" | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $still.draft -ne $true -or $still.tag_name -ne $tag){throw 'Draft changed during staging'}
+          "DRAFT VERIFIED id=$($draft.id) url=$($draft.html_url) tag=$tag sha=$actual; ROOT PUBLISH ONLY AFTER REVIEW"
