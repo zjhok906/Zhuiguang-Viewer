@@ -37,9 +37,26 @@ jobs:
           if((Get-FileHash -Algorithm SHA256 $sums).Hash.ToLowerInvariant() -ne 'fb3d959c1e968243c58a2f40d51a62940679c1e585b840aad586e99eac376263'){throw 'Published checksum table hash differs'}
           if(!(Get-Content $sums | Where-Object {$_ -match $sha -and $_ -match [regex]::Escape($assets[0].name)})){throw 'Archive not named in published SHA256SUMS'}
           Write-Host "Release $($assets[0].name) sha256=$sha; published table checked"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function CodeUnits([string]$s) { return (($s.ToCharArray() | ForEach-Object { '{0:X4}' -f [int]$_ }) -join ' ') }
+          $expected=(-join (0x8FFD,0x5149,0x770B,0x56FE | ForEach-Object {[char]$_})) + '.exe'
+          $previousLiteral='追光看图.exe'
+          Write-Host "EXPECTED_CODEUNITS=$(CodeUnits $expected); PRIOR_LITERAL_CODEUNITS=$(CodeUnits $previousLiteral)"
+          $archive=[IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            foreach($e in $archive.Entries) { if($e.Name -like '*.exe'){Write-Host "ARCHIVE_EXE $($e.FullName) BYTES=$($e.Length) NAME_CODEUNITS=$(CodeUnits $e.Name)"} }
+            $entries=@($archive.Entries | Where-Object {$_.Name -ceq $expected})
+            if($entries.Count -ne 1){throw "Expected one exact published EXE in archive, found $($entries.Count)"}
+            $expectedArchivePath=$entries[0].FullName
+          } finally {$archive.Dispose()}
           $unpack=Join-Path $root 'package'; Expand-Archive -Path $zip -DestinationPath $unpack
-          $exes=@(Get-ChildItem $unpack -Recurse -File -Filter '追光看图.exe')
-          if ($exes.Count -ne 1) { throw 'Expected one actual released application' }
+          $allExes=@(Get-ChildItem -LiteralPath $unpack -Recurse -File -Filter '*.exe')
+          foreach($e in $allExes){Write-Host "EXTRACTED_EXE $($e.FullName) BYTES=$($e.Length) NAME_CODEUNITS=$(CodeUnits $e.Name)"}
+          $prior=@(Get-ChildItem -LiteralPath $unpack -Recurse -File -Filter $previousLiteral)
+          $exes=@($allExes | Where-Object {$_.Name -ceq $expected})
+          Write-Host "PRIOR_LITERAL_MATCHES=$($prior.Count); CANONICAL_MATCHES=$($exes.Count)"
+          if($exes.Count -ne 1){throw "Expected one exact extracted EXE, found $($exes.Count); archive entry $expectedArchivePath"}
+          if(!(Test-Path -LiteralPath (Join-Path $exes[0].Directory.FullName 'codecs') -PathType Container)){throw 'Published application codecs folder missing'}
           $env:QA_EXE=$exes[0].FullName
           $exeHash=(Get-FileHash -Algorithm SHA256 $env:QA_EXE).Hash.ToLowerInvariant()
           $stream=[IO.File]::OpenRead($env:QA_EXE);try{if($stream.ReadByte() -ne 77 -or $stream.ReadByte() -ne 90){throw 'Not a Windows PE file'}}finally{$stream.Dispose()}
