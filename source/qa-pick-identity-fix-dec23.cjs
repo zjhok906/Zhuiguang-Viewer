@@ -72,21 +72,29 @@ async function runCase(name,task){const r=report.tests[name]={};try{await task(r
   try{
    await page.keyboard.press('Space');await wait(()=>observed,'real A identity was intercepted');
    const button=page.locator('#pick-copy-viewer');
+   r.pendingStatus=await text('#pick-status');
    r.pendingCopyEnabled=await button.isVisible()&&await button.isEnabled();
    if(r.pendingCopyEnabled){
     await button.click();await nap(200);
     r.opened=await page.locator('#pick-destination').isVisible();
     if(r.opened){r.frozenSummary=await text('#pick-copy-summary');await click('#pick-cancel')}
    }
+   // Direct handler call also has to refuse; button disabled alone is not the guard.
+   await button.evaluate(b=>b.onclick());
+   r.directOpened=await page.locator('#pick-destination').isVisible();
+   if(r.directOpened)await click('#pick-cancel');
    await page.locator('#return').focus();
    await page.keyboard.press('Space'); // Cancel the same pending mark before delivering the earlier response.
    const req=page.waitForResponse(x=>x.url().endsWith('/api/pick/identity')&&x.request().postDataJSON()?.name==='A.png');
    release();
    const response=await req;assert(response.ok(),'held valid identity response');
+   await wait(async()=>await button.isEnabled(),'copy re-enabled after cancelling held A');
    await nap(300);r.cancelledCount=await text('#pick-status');r.cancelledBadge=await page.locator('#view-pick-badge').isVisible();
    await click('#return');await click('#pick-review-browser');r.review=await names();await click('#pick-review-browser');
    assert.deepEqual(r.review,['C.png'],'late cancelled A must not reappear');assert.equal(r.cancelledBadge,false);
-   assert(!r.opened||!/已选\s*1\s*张/.test(r.frozenSummary||''),'copy froze a silently incomplete C-only batch while A was pending');
+   assert.match(r.pendingStatus,/正在核对\s*1\s*张/);
+   assert.equal(r.pendingCopyEnabled,false,'copy must stay disabled until every pending pick is resolved');
+   assert(!r.opened&&!r.directOpened,'copy action cannot freeze an incomplete batch');
   }finally{release();await page.unroute(pattern,hold)}
  });
  if(mode==='scale'||mode==='all')await runCase('scale',async r=>{

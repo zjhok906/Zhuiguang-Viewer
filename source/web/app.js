@@ -501,6 +501,12 @@ function currentPicks(){
  const saved=pickFolders.get(st.list?.path);
  return new Map([...(saved||[])].filter(([,f])=>f.pickSHA&&f.pickValid===true));
 }
+function pendingPickCount(dir=st.list?.path){return [...(pickFolders.get(dir)||[]).values()].filter(f=>f.pending===true).length}
+function pickSnapshotMatches(x){
+ if(!x||st.list?.path!==x.dir||pendingPickCount(x.dir))return false;
+ const marks=[...currentPicks().values()];
+ return marks.length===x.names.length&&marks.every((f,i)=>f.name===x.names[i]&&f.pickSHA===x.pickSHA[i]);
+}
 function stalePickCount(){return [...(pickFolders.get(st.list?.path)||[])].filter(([,f])=>!f.pending&&f.pickValid!==true).length}
 async function identityForPick(dir,name){
  const r=await fetch('api/pick/identity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir,name})});
@@ -522,6 +528,7 @@ async function recheckPicks(dirs,t){
  }
 }
 function paintPicks(){
+ const pending=pendingPickCount();
  const marks=currentPicks(), count=marks?.size||0, marked=!!v.f&&!!marks?.has(v.f.path);
  $('view-pick-badge').hidden=!marked;
  for(const id of ['pick-review-browser','pick-review-viewer']){
@@ -532,12 +539,12 @@ function paintPicks(){
  $('pick-mode').setAttribute('aria-pressed',String(pickMode||reviewPicks));
  $('pick-mode').textContent=reviewPicks?'已选照片':pickMode?'选照片：开':'选照片';
  for(const id of ['pick-copy-browser','pick-copy-viewer']){
-  const b=$(id);b.hidden=!count;b.textContent='复制入选照片（'+count+'）…';
+  const b=$(id);b.hidden=!(count||pending);b.disabled=!!pending;b.textContent=pending?'正在核对 '+pending+' 张选片…':'复制入选照片（'+count+'）…';
  }
- const status=$('pick-status');status.hidden=!(pickMode||count);status.classList.toggle('marked',marked);
+ const status=$('pick-status');status.hidden=!(pickMode||count||pending);status.classList.toggle('marked',marked);
  const stale=stalePickCount();
  status.hidden=status.hidden&&!stale;
- status.textContent=(marked?'✓ 本张已选':'本张未选')+' · 已选 '+count+' 张'+(reviewPicks?' · 空格移出本张':pickMode?' · 空格标记 / 取消':'')+(stale?' · '+stale+' 张需重选':'');
+ status.textContent=(marked?'✓ 本张已选':'本张未选')+' · 已选 '+count+' 张'+(reviewPicks?' · 空格移出本张':pickMode?' · 空格标记 / 取消':'')+(stale?' · '+stale+' 张需重选':'')+(pending?' · 正在核对 '+pending+' 张，核对完成后可复制':'');
 }
 function togglePickReview(){
  if(!st.list||(!reviewPicks&&!currentPicks()?.size))return;
@@ -562,6 +569,7 @@ async function togglePhotoPick(){
  else if(!reviewPicks){
   const mark={...f,pending:true,pickValid:false};
   marks.set(f.path,mark);
+  paintPicks();
   try{
    const hash=await identityForPick(dir,f.name);
    if(pickFolders.get(dir)===marks&&marks.get(f.path)===mark){
@@ -594,7 +602,7 @@ function syncPickDestination(){
  $('pick-drives').disabled=destBusy;
  $('pick-cancel').disabled=destBusy;
  input.disabled=destBusy;
- $('pick-use').disabled=destBusy||!chosen||!pickDestPlan;
+ $('pick-use').disabled=destBusy||!chosen||!pickDestPlan||!pickSnapshotMatches(pickExport);
  $('pick-new').hidden=!chosen;
  $('pick-create').disabled=destBusy||!chosen||!$('pick-new-name').value.trim();
  $('pick-new-name').disabled=destBusy;
@@ -631,10 +639,12 @@ async function visitPickDir(path){
  }
 }
 async function choosePickDestination(){
- const marks=currentPicks();if(!marks?.size||pickDialog.open)return;
- pickExport={dir:st.list.path,parent:st.list.parent,names:[...marks.values()].map(f=>f.name),pickSHA:[...marks.values()].map(f=>f.pickSHA)};
+ if(pendingPickCount())return;
+ const marks=currentPicks();if(!marks.size||pickDialog.open)return;
+ const snapshot={dir:st.list.path,parent:st.list.parent,names:[...marks.values()].map(f=>f.name),pickSHA:[...marks.values()].map(f=>f.pickSHA)};
  if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});
- if(pickDialog.open)return;
+ if(pickDialog.open||!pickSnapshotMatches(snapshot))return;
+ pickExport=snapshot;
  $('pick-copy-summary').textContent='已选 '+marks.size+' 张 · 原照片保留不变';
  $('pick-use').textContent='复制 '+marks.size+' 张到这里';
  $('pick-cancel').textContent='取消';
@@ -658,6 +668,9 @@ pickDialog.addEventListener('cancel',e=>{if(destBusy)e.preventDefault()});
 pickDialog.addEventListener('close',()=>{++destTicket;pickDestPlan=null;dest=null});
 $('pick-use').onclick=async()=>{
  if(destBusy||!pickDestPlan||!dest?.path||$('pick-path').value!==dest.path)return;
+ if(!pickSnapshotMatches(pickExport)){
+  pickDestPlan=null;syncPickDestination();$('pick-dest-status').textContent='选片已变化，请关闭后重新打开复制。';return;
+ }
  const {job,token:firstToken}=pickDestPlan,status=$('pick-dest-status'),total=job.names.length;
  pickDestPlan=null;destBusy=true;syncPickDestination();
  let copied=0,failed=0,checked=0,attempted=0;
