@@ -1,0 +1,80 @@
+name: QA only - desktop navigation and photo identity
+on:
+  push:
+    branches: ['qa/pick-identity-desktop-dec23']
+    paths: ['.github/workflows/pick-identity-desktop-dec23.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install QA browser driver (Edge is preinstalled)
+        working-directory: source
+        shell: powershell
+        run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - name: Verify released Windows package and isolate Desktop
+        working-directory: source
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!$env:GITHUB_ACTIONS -or !$env:RUNNER_TEMP -or $env:RUNNER_OS -ne 'Windows') { throw 'Not a disposable hosted Windows runner' }
+          $root = Join-Path $env:RUNNER_TEMP ('zguang-pick-' + [Guid]::NewGuid().ToString('N')); New-Item $root -ItemType Directory | Out-Null
+          $release = Invoke-RestMethod 'https://api.github.com/repos/zjhok906/Zhuiguang-Viewer/releases/tags/v0.28.2'
+          $assets = @($release.assets | Where-Object {$_.name -match '(?i)(windows|win64|win-x64|win_?x64)' -and $_.name -like '*.zip'})
+          if ($assets.Count -ne 1) { throw ('Expected one Windows ZIP, got: ' + ($release.assets.name -join ',')) }
+          $zip=Join-Path $root 'release.zip'; Invoke-WebRequest -UseBasicParsing $assets[0].browser_download_url -OutFile $zip
+          $sha=(Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if (!$sha.StartsWith('113f5cbe')) { throw "Unexpected release archive $sha" }
+          if ($assets[0].digest -and $assets[0].digest -ne ('sha256:'+$sha)) { throw 'Release digest differs' }
+          Write-Host "Release $($assets[0].name) sha256=$sha"
+          $unpack=Join-Path $root 'package'; Expand-Archive -Path $zip -DestinationPath $unpack
+          $exes=@(Get-ChildItem $unpack -Recurse -File -Filter '追光看图.exe')
+          if ($exes.Count -ne 1) { throw 'Expected one actual released application' }
+          $env:QA_EXE=$exes[0].FullName
+          $exeHash=(Get-FileHash -Algorithm SHA256 $env:QA_EXE).Hash.ToLowerInvariant()
+          if (!$exeHash.StartsWith('4c3060')) { throw "Unexpected released executable $exeHash" }
+          Write-Host "Application SHA256=$exeHash"
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class QaKnownFolder {
+            [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr path);
+            [DllImport("shell32.dll", CharSet=CharSet.Unicode)] static extern int SHSetKnownFolderPath(ref Guid id, uint flags, IntPtr token, string path);
+            static Guid id = new Guid("B4BFCC3A-DB2C-424C-B029-7FE99A87C641");
+            public static string Get() { IntPtr p=IntPtr.Zero; var g=id; int hr=SHGetKnownFolderPath(ref g,0,IntPtr.Zero,out p); if(hr!=0)Marshal.ThrowExceptionForHR(hr); try{return Marshal.PtrToStringUni(p);}finally{Marshal.FreeCoTaskMem(p);} }
+            public static void Set(string s){var g=id; int hr=SHSetKnownFolderPath(ref g,0,IntPtr.Zero,s);if(hr!=0)Marshal.ThrowExceptionForHR(hr);}
+          }
+          '@
+          function Make-Png([string]$p,[int]$w,[int]$h,[Drawing.Color]$color) {
+            $bitmap=New-Object System.Drawing.Bitmap($w,$h); $g=[Drawing.Graphics]::FromImage($bitmap)
+            try { $g.Clear($color); $bitmap.Save($p,[Drawing.Imaging.ImageFormat]::Png) } finally {$g.Dispose();$bitmap.Dispose()}
+          }
+          $old=[QaKnownFolder]::Get()
+          if (!$old -or $old.StartsWith('\\') -or !(Test-Path -LiteralPath $old -PathType Container)) { throw 'Old Desktop not a local directory; do not migrate' }
+          $desktop=Join-Path $root 'MovedDesktop';$dest=Join-Path $root 'Output';New-Item $desktop,$dest -ItemType Directory | Out-Null
+          $env:QA_DESKTOP=$desktop;$env:QA_OLD_DESKTOP=$old;$env:QA_DEST=$dest;$env:QA_REPLACEMENT=Join-Path $root 'replacement.png'
+          $decoy=Join-Path $old ('QA-only-' + [Guid]::NewGuid().ToString('N') + '.png')
+          $tried=$false
+          try {
+            Make-Png $decoy 10 11 ([Drawing.Color]::Green)
+            Make-Png (Join-Path $desktop 'A.png') 31 23 ([Drawing.Color]::Red)
+            Make-Png (Join-Path $desktop 'C.png') 41 33 ([Drawing.Color]::Blue)
+            Make-Png $env:QA_REPLACEMENT 51 43 ([Drawing.Color]::Yellow)
+            $tried=$true;[QaKnownFolder]::Set($desktop)
+            $actual=[QaKnownFolder]::Get()
+            if ([IO.Path]::GetFullPath($actual) -ne [IO.Path]::GetFullPath($desktop)) {throw 'Desktop migration was not verified by Win32'}
+            $env:QA_DESKTOP=$actual
+            Write-Host "QA migrated KnownFolder from isolated runner Desktop to synthetic test directory."
+            node qa-pick-identity-desktop-dec23.cjs
+            if ($LASTEXITCODE -ne 0) { throw "QA script exited $LASTEXITCODE" }
+          } finally {
+            if ($tried) {[QaKnownFolder]::Set($old);if ([QaKnownFolder]::Get() -ne $old) {throw 'KnownFolder restore not verified'};Write-Host 'QA_DESKTOP_RESTORED=true'}
+            if (Test-Path -LiteralPath $decoy) {Remove-Item -LiteralPath $decoy}
+          }
