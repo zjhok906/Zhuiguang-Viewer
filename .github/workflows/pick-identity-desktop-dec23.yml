@@ -30,15 +30,20 @@ jobs:
           if ($assets.Count -ne 1) { throw ('Expected one Windows ZIP, got: ' + ($release.assets.name -join ',')) }
           $zip=Join-Path $root 'release.zip'; Invoke-WebRequest -UseBasicParsing $assets[0].browser_download_url -OutFile $zip
           $sha=(Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          if (!$sha.StartsWith('113f5cbe')) { throw "Unexpected release archive $sha" }
+          if ($sha -ne '487fc36f84fa27f8ec677f623c890be97ae329fb293df2e01d0940a80dcba1b4') { throw "Unexpected published release archive $sha" }
           if ($assets[0].digest -and $assets[0].digest -ne ('sha256:'+$sha)) { throw 'Release digest differs' }
-          Write-Host "Release $($assets[0].name) sha256=$sha"
+          $sumAsset=@($release.assets | Where-Object {$_.name -eq 'SHA256SUMS.txt'}); if($sumAsset.Count -ne 1){throw 'Published checksum table missing'}
+          $sums=Join-Path $root 'SHA256SUMS.txt';Invoke-WebRequest -UseBasicParsing $sumAsset[0].browser_download_url -OutFile $sums
+          if((Get-FileHash -Algorithm SHA256 $sums).Hash.ToLowerInvariant() -ne 'fb3d959c1e968243c58a2f40d51a62940679c1e585b840aad586e99eac376263'){throw 'Published checksum table hash differs'}
+          if(!(Get-Content $sums | Where-Object {$_ -match $sha -and $_ -match [regex]::Escape($assets[0].name)})){throw 'Archive not named in published SHA256SUMS'}
+          Write-Host "Release $($assets[0].name) sha256=$sha; published table checked"
           $unpack=Join-Path $root 'package'; Expand-Archive -Path $zip -DestinationPath $unpack
           $exes=@(Get-ChildItem $unpack -Recurse -File -Filter '追光看图.exe')
           if ($exes.Count -ne 1) { throw 'Expected one actual released application' }
           $env:QA_EXE=$exes[0].FullName
           $exeHash=(Get-FileHash -Algorithm SHA256 $env:QA_EXE).Hash.ToLowerInvariant()
-          if (!$exeHash.StartsWith('4c3060')) { throw "Unexpected released executable $exeHash" }
+          $stream=[IO.File]::OpenRead($env:QA_EXE);try{if($stream.ReadByte() -ne 77 -or $stream.ReadByte() -ne 90){throw 'Not a Windows PE file'}}finally{$stream.Dispose()}
+          Write-Host "Matches prior internal gate PE prefix: $($exeHash.StartsWith('4c3060'))"
           Write-Host "Application SHA256=$exeHash"
           Add-Type -AssemblyName System.Drawing
           Add-Type -TypeDefinition @'
