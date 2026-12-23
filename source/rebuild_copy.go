@@ -12,6 +12,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+ "encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -88,6 +89,55 @@ func rebuildCreateFolder(w http.ResponseWriter, r *http.Request, origin string) 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"path": p})
+}
+
+func servePickIdentity(w http.ResponseWriter,r *http.Request,origin string) {
+ if r.Method!="POST" || r.Header.Get("Origin")!=origin { http.Error(w,"仅允许本机软件提交",403); return }
+ var p struct{Dir,Name string}
+ if json.NewDecoder(http.MaxBytesReader(w,r.Body,64<<10)).Decode(&p)!=nil || !safeLeaf(p.Name) {http.Error(w,"无效选片",400);return}
+ d,e:=absoluteAppDir(p.Dir)
+ if e!=nil {http.Error(w,"无效选片目录",400);return}
+ f,st,e:=openPickedSource(filepath.Join(d,p.Name))
+ if e!=nil {http.Error(w,"选片已变化，请重选",409);return}
+ defer f.Close()
+ h:=sha256.New()
+ n,e:=io.Copy(h,f)
+ end,e2:=os.Lstat(filepath.Join(d,p.Name))
+ if e!=nil || e2!=nil || n!=st.Size() || !os.SameFile(st,end) || !st.ModTime().Equal(end.ModTime()) || st.Size()!=end.Size(){http.Error(w,"选片已变化，请重选",409);return}
+ w.Header().Set("Content-Type","application/json")
+ _=json.NewEncoder(w).Encode(map[string]string{"sha256":hex.EncodeToString(h.Sum(nil))})
+}
+
+func openPickedSource(path string)(*os.File,os.FileInfo,error){
+ start,e:=os.Lstat(path)
+ if e!=nil || !start.Mode().IsRegular(){return nil,nil,errors.New("原选片不可读，请重选")}
+ f,e:=os.Open(path); if e!=nil{return nil,nil,e}
+ st,e:=f.Stat()
+ if e!=nil || !st.Mode().IsRegular() || !os.SameFile(start,st){f.Close();return nil,nil,errors.New("原选片已变化，请重选")}
+ return f,st,nil
+}
+
+func rebuildCopyPicked(source,destination,want string) error {
+ f,st,e:=openPickedSource(source)
+ if e!=nil{return e}
+ defer f.Close()
+ tmp,e:=os.CreateTemp(filepath.Dir(destination),".pick-copy-*")
+ if e!=nil{return e}
+ defer os.Remove(tmp.Name())
+ h:=sha256.New()
+ n,e:=io.Copy(io.MultiWriter(tmp,h),f)
+ ce:=tmp.Close()
+ end,e2:=os.Lstat(source)
+ if e!=nil || ce!=nil || e2!=nil || n!=st.Size() || !os.SameFile(st,end) || !st.ModTime().Equal(end.ModTime()) || st.Size()!=end.Size() || hex.EncodeToString(h.Sum(nil))!=want {
+  return errors.New("原选片已变化或复制不完整，请重选")
+ }
+ saved,e:=os.Open(tmp.Name())
+ if e!=nil{return e}
+ dh:=sha256.New()
+ m,e:=io.Copy(dh,saved)
+ ce=saved.Close()
+ if e!=nil || ce!=nil || m!=n || hex.EncodeToString(dh.Sum(nil))!=want {return errors.New("复制件校验未通过")}
+ return renameRebuildNoReplace(tmp.Name(),destination)
 }
 
 func rebuildCopyVerified(source, destination string) error {

@@ -131,6 +131,7 @@ async function openDir(path,how='new',file=''){
   if(prev!==undefined)st.scroll.set(prev,$('browser').scrollTop);
   if(prev!==dirs.path){reviewPicks=false;reviewSearch='';$('search').value='';st.active=null;st.picked.clear();st.anchor=null}
   if(how==='new'&&(prev!==dirs.path||st.idx<0)){st.hist.splice(st.idx+1);st.hist.push(dirs.path);st.idx=st.hist.length-1}
+  await recheckPicks(dirs,t);if(t!==st.ticket)return false;
   st.list=dirs;st.dirs.set(dirs.path,dirs.dirs);
   $('back').disabled=st.idx<=0;$('forward').disabled=st.idx>=st.hist.length-1;$('up').disabled=dirs.path==='';
   $('path').value=dirs.path;$('title').textContent=dirs.path?pathParts(dirs.path).at(-1)||dirs.path:'此电脑';$('title').title=dirs.path;
@@ -158,7 +159,8 @@ function draw(){
  const cols=$('columns');cols.replaceChildren();cols.hidden=st.viewMode!=='details'||!st.display.length;
  if(!cols.hidden){for(const n of ['名称','格式','修改时间','大小'])cols.append(el('span',n==='修改时间'?'date':'',n))}
  $('notice').hidden=!!st.display.length;$('notice').textContent=val?'没有匹配的文件':reviewPicks?'已选照片为空，点“返回全部”继续选。':'没有可显示的图片或文件夹';
- $('status').textContent=reviewPicks?'已选照片 · '+st.filtered.length+' 张 · 不改原图':dirs.length+' 个文件夹 · '+st.filtered.length+' 张图片';
+ const stale=stalePickCount();
+ $('status').textContent=(reviewPicks?'已选照片 · '+st.filtered.length+' 张 · 不改原图':dirs.length+' 个文件夹 · '+st.filtered.length+' 张图片')+(stale?' · '+stale+' 张旧选片需重选':'');
  const visible=new Set(st.display.map(o=>o.path));
  for(const path of st.picked)if(!visible.has(path))st.picked.delete(path);
  if(st.active&&!visible.has(st.active.path))select(st.display.find(x=>st.picked.has(x.path)),false,true);
@@ -495,7 +497,30 @@ const zoomItems=()=>[cmd('放大','+',()=>zoomKey(1.25)),cmd('缩小','−',()=>
  cmd('适合宽度','Alt+→',()=>focusSize('width')),cmd('适合高度','Alt+↓',()=>focusSize('height')),cmd('锁定','Ctrl+Num /',zoomLock),null,cmd('缩放为…','Z',zoomCustom)];
 const pickFolders=new Map(), pickDialog=$('pick-destination');
 let pickMode=false, reviewPicks=false, reviewSearch='', dest=null, pickExport=null, destTicket=0, destBusy=false;
-function currentPicks(){return pickFolders.get(st.list?.path)}
+function currentPicks(){
+ const saved=pickFolders.get(st.list?.path);
+ return new Map([...(saved||[])].filter(([,f])=>f.pickSHA&&f.pickValid===true));
+}
+function stalePickCount(){return [...(pickFolders.get(st.list?.path)||[])].filter(([,f])=>!f.pending&&f.pickValid!==true).length}
+async function identityForPick(dir,name){
+ const r=await fetch('api/pick/identity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir,name})});
+ if(!r.ok)throw Error('无法核对原选片');
+ const {sha256}=await r.json();
+ if(!/^[a-f0-9]{64}$/.test(sha256))throw Error('无法核对原选片');
+ return sha256;
+}
+async function recheckPicks(dirs,t){
+ const marks=pickFolders.get(dirs.path);if(!marks?.size)return;
+ const visible=new Set(dirs.photos.map(f=>f.path));
+ for(const [path,f] of marks){
+  if(t!==st.ticket)return;
+  if(!f.pickSHA||!visible.has(path)){f.pickValid=false;continue}
+  let valid=false;
+  try{valid=(await identityForPick(dirs.path,f.name))===f.pickSHA}catch{}
+  if(t!==st.ticket)return;
+  if(marks.get(path)===f)f.pickValid=valid;
+ }
+}
 function paintPicks(){
  const marks=currentPicks(), count=marks?.size||0, marked=!!v.f&&!!marks?.has(v.f.path);
  $('view-pick-badge').hidden=!marked;
@@ -510,7 +535,9 @@ function paintPicks(){
   const b=$(id);b.hidden=!count;b.textContent='复制入选照片（'+count+'）…';
  }
  const status=$('pick-status');status.hidden=!(pickMode||count);status.classList.toggle('marked',marked);
- status.textContent=(marked?'✓ 本张已选':'本张未选')+' · 已选 '+count+' 张'+(reviewPicks?' · 空格移出本张':pickMode?' · 空格标记 / 取消':'');
+ const stale=stalePickCount();
+ status.hidden=status.hidden&&!stale;
+ status.textContent=(marked?'✓ 本张已选':'本张未选')+' · 已选 '+count+' 张'+(reviewPicks?' · 空格移出本张':pickMode?' · 空格标记 / 取消':'')+(stale?' · '+stale+' 张需重选':'');
 }
 function togglePickReview(){
  if(!st.list||(!reviewPicks&&!currentPicks()?.size))return;
@@ -526,13 +553,26 @@ function togglePickMode(){
  if(pickMode)stopSlide();
  paintPicks();$('return').focus({preventScroll:true});
 }
-function togglePhotoPick(){
- const dir=st.list?.path;if(!v.f||!dir)return;
- let marks=currentPicks();
+async function togglePhotoPick(){
+ const dir=st.list?.path,f=v.f;if(!f||!dir)return;
+ let marks=pickFolders.get(dir);
  if(!marks){marks=new Map;pickFolders.set(dir,marks)}
- const at=st.filtered.findIndex(x=>x.path===v.f.path);
- if(marks.has(v.f.path))marks.delete(v.f.path);else if(!reviewPicks)marks.set(v.f.path,v.f);
- if(!marks.size)pickFolders.delete(dir);
+ const at=st.filtered.findIndex(x=>x.path===f.path), prior=marks.get(f.path);
+ if(prior&&(prior.pickValid||prior.pending)){marks.delete(f.path)}
+ else if(!reviewPicks){
+  const mark={...f,pending:true,pickValid:false};
+  marks.set(f.path,mark);
+  try{
+   const hash=await identityForPick(dir,f.name);
+   if(pickFolders.get(dir)===marks&&marks.get(f.path)===mark){
+    mark.pickSHA=hash;mark.pickValid=true;
+    if(st.list?.path===dir)paintWindow(true);
+   }
+  }catch{}
+  mark.pending=false;
+ }
+ if(!marks.size&&pickFolders.get(dir)===marks)pickFolders.delete(dir);
+ if(st.list?.path!==dir)return;
  if(reviewPicks){draw();const next=st.filtered[Math.min(Math.max(0,at),st.filtered.length-1)];if(next)view(next);else quitView()}
  paintPicks();
 }
@@ -544,7 +584,7 @@ function clearPicks(){
 let pickDestPlan=null;
 const pickCopyChunkSize=200; // per request only; the complete selection stays intact
 function pickCopyParams(job,offset){
- return {op:'copy',dir:job.dir,names:job.names.slice(offset,offset+pickCopyChunkSize),destination:job.destination};
+ return {op:'copy',dir:job.dir,names:job.names.slice(offset,offset+pickCopyChunkSize),pickSHA:job.pickSHA.slice(offset,offset+pickCopyChunkSize),destination:job.destination};
 }
 function syncPickDestination(){
  const input=$('pick-path'), chosen=!!dest?.path&&input.value===dest.path;
@@ -578,7 +618,7 @@ async function visitPickDir(path){
   if(!info.path)return;
   if(info.path===pickExport.dir){status.textContent='不能复制回来源文件夹。请选择其他文件夹，或在这里新建一个。';return}
   status.textContent='正在检查目标文件夹…';
-  const job={dir:pickExport.dir,names:pickExport.names,destination:info.path};
+  const job={dir:pickExport.dir,names:pickExport.names,pickSHA:pickExport.pickSHA,destination:info.path};
   const plan=await batchAPI('plan',pickCopyParams(job,0));
   if(t!==destTicket||!pickDialog.open||input.value!==info.path)return;
   pickDestPlan={job,token:plan.token};
@@ -592,7 +632,7 @@ async function visitPickDir(path){
 }
 async function choosePickDestination(){
  const marks=currentPicks();if(!marks?.size||pickDialog.open)return;
- pickExport={dir:st.list.path,parent:st.list.parent,names:[...marks.values()].map(f=>f.name)};
+ pickExport={dir:st.list.path,parent:st.list.parent,names:[...marks.values()].map(f=>f.name),pickSHA:[...marks.values()].map(f=>f.pickSHA)};
  if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});
  if(pickDialog.open)return;
  $('pick-copy-summary').textContent='已选 '+marks.size+' 张 · 原照片保留不变';
