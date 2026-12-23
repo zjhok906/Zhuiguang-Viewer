@@ -33,7 +33,7 @@ jobs:
           $ErrorActionPreference='Stop'
           if (!$env:GITHUB_ACTIONS -or !$env:RUNNER_TEMP -or $env:RUNNER_OS -ne 'Windows') { throw 'Not a disposable hosted Windows runner' }
           git log -1 --format='%H'
-          git merge-base --is-ancestor 885763482d1c4df216aa1cbad998e56de9cb8ff5 HEAD
+          git merge-base --is-ancestor af76108242ce60b668eb3de8884a3010bf3a2a29 HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Candidate and independent QA script missing' }
           go version
           $root=Join-Path $env:RUNNER_TEMP ('zguang-candidate-' + [Guid]::NewGuid().ToString('N'))
