@@ -102,3 +102,30 @@ jobs:
         env:
           QA_PICK_MODE: scale
         run: node qa-pick-identity-fix-dec23.cjs
+      - name: Actual Windows browser - Nikon Z 8 NEF pick and verified copy performance
+        if: ${{ steps.fixture.outcome == 'success' && !cancelled() }}
+        working-directory: source
+        run: |
+          $ErrorActionPreference='Stop'
+          $ProgressPreference='SilentlyContinue'
+          $rawPerfRoot=Join-Path $env:RUNNER_TEMP ('zguang-nef-pick-' + [Guid]::NewGuid().ToString('N'))
+          New-Item $rawPerfRoot -ItemType Directory | Out-Null
+          try {
+            # Same three public, pinned Nikon Z 8 files used by qa-combined.yml.
+            # Only downloaded onto this disposable runner; samples are not uploaded as artifacts.
+            $pinned=@{
+              '6617'='c13a8675294456b9c979e6c1e556951654f35377b2870af2874bfb556f21ce40'
+              '6616'='82df041542b8d328738443bb5ff3373b396e406ecc8cbe7dc3b35252790c53e7'
+              '6618'='ea8b093cd11c946c5eeb501b775859e8e617ce1d79577abc41b233c339e4004c'
+            }
+            foreach($id in @('6617','6616','6618')){
+              $fixture=Join-Path $rawPerfRoot ($id + '.NEF')
+              Invoke-WebRequest "https://raw.pixls.us/getfile.php/$id/nice/Nikon%20-%20Z%208%20-%208bit%208bit%20compressed%20%283%3A2%29.NEF" -OutFile $fixture -TimeoutSec 120
+              if((Get-FileHash -Algorithm SHA256 $fixture).Hash.ToLowerInvariant() -cne $pinned[$id]){throw "Pinned Nikon sample differs: $id"}
+            }
+            $env:QA_NEF_ROOT=$rawPerfRoot
+            node qa-pick-nef-perf-dec23.cjs
+            if($LASTEXITCODE -ne 0){throw 'Actual Nikon Z 8 NEF pick performance QA failed'}
+          } finally {
+            Remove-Item -LiteralPath $rawPerfRoot -Force -Recurse
+          }
