@@ -75,7 +75,9 @@ jobs:
           $map=@{};$map[$src]=$overlayFile
           $overlayConfig=Join-Path $root 'overlay.json'
           @{Replace=$map} | ConvertTo-Json -Depth 3 -Compress | Set-Content -LiteralPath $overlayConfig -Encoding utf8NoBOM
-          go build -overlay=$overlayConfig -trimpath -o $exe .
+          if(!(Test-Path -LiteralPath $overlayConfig -PathType Leaf)){throw 'The diagnostic overlay file was not created'}
+          $overlayArg = '-overlay=' + $overlayConfig
+          go build $overlayArg -trimpath -o $exe .
           if($LASTEXITCODE -ne 0 -or !(Test-Path $exe -PathType Leaf)){throw 'Candidate compile failed'}
           $candidateHash=(Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           if($candidateHash -eq '4c3060bea22dc07088442fd559e263d4da11c0495a9b39c9535e2fcd3aed90fc'){throw 'Unexpectedly running released rather than candidate binary'}
