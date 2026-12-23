@@ -1,0 +1,102 @@
+name: QA only - candidate photo identity and batch boundaries
+on:
+  push:
+    branches: ['qa/pick-identity-desktop-dec23']
+    paths: ['.github/workflows/pick-identity-fix-dec23.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: source/go.mod
+          cache-dependency-path: source/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install QA browser driver
+        working-directory: source
+        run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - name: Build exact candidate and prepare synthetic fixtures
+        id: fixture
+        working-directory: source
+        run: |
+          $ErrorActionPreference='Stop'
+          if (!$env:GITHUB_ACTIONS -or !$env:RUNNER_TEMP -or $env:RUNNER_OS -ne 'Windows') { throw 'Not a disposable hosted Windows runner' }
+          git log -1 --format='%H'
+          git merge-base --is-ancestor 885763482d1c4df216aa1cbad998e56de9cb8ff5 HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate and independent QA script missing' }
+          go version
+          $root=Join-Path $env:RUNNER_TEMP ('zguang-candidate-' + [Guid]::NewGuid().ToString('N'))
+          $candidate=Join-Path $root 'candidate';$desktop=Join-Path $root 'FixtureInput';$dest=Join-Path $root 'FixtureOutput'
+          New-Item $candidate,$desktop,$dest -ItemType Directory -Force | Out-Null
+          $release=Invoke-RestMethod 'https://api.github.com/repos/zjhok906/Zhuiguang-Viewer/releases/tags/v0.28.2'
+          $assets=@($release.assets | Where-Object {$_.name -match '(?i)(windows|win64|win-x64|win_?x64)' -and $_.name -like '*.zip'})
+          if($assets.Count -ne 1){throw 'Expected exactly one released Windows ZIP'}
+          $zip=Join-Path $root 'release-dependencies.zip';Invoke-WebRequest $assets[0].browser_download_url -OutFile $zip
+          $sha=(Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if($sha -ne '487fc36f84fa27f8ec677f623c890be97ae329fb293df2e01d0940a80dcba1b4'){throw "Published archive hash differs: $sha"}
+          $sumAsset=@($release.assets | Where-Object {$_.name -eq 'SHA256SUMS.txt'}); if($sumAsset.Count -ne 1){throw 'Published checksum table missing'}
+          $sums=Join-Path $root 'SHA256SUMS.txt';Invoke-WebRequest $sumAsset[0].browser_download_url -OutFile $sums
+          if((Get-FileHash -Algorithm SHA256 $sums).Hash.ToLowerInvariant() -ne 'fb3d959c1e968243c58a2f40d51a62940679c1e585b840aad586e99eac376263'){throw 'Checksum table hash differs'}
+          if(!(Get-Content $sums | Where-Object {$_ -match $sha -and $_ -match [regex]::Escape($assets[0].name)})){throw 'Archive is not in published checksums'}
+          $unpack=Join-Path $root 'published';Expand-Archive $zip $unpack
+          $expected=(-join (0x8FFD,0x5149,0x770B,0x56FE | ForEach-Object {[char]$_})) + '.exe'
+          $releaseExe=@(Get-ChildItem $unpack -Recurse -File -Filter '*.exe' | Where-Object {$_.Name -ceq $expected})
+          if($releaseExe.Count -ne 1){throw 'Exact published EXE not found'}
+          if((Get-FileHash -Algorithm SHA256 $releaseExe[0].FullName).Hash.ToLowerInvariant() -ne '4c3060bea22dc07088442fd559e263d4da11c0495a9b39c9535e2fcd3aed90fc'){throw 'Published EXE differs'}
+          $codecPath=Join-Path $releaseExe[0].Directory.FullName 'codecs'
+          if(!(Test-Path $codecPath -PathType Container)){throw 'Codec directory missing'}
+          Copy-Item -LiteralPath $codecPath -Destination (Join-Path $candidate 'codecs') -Recurse
+          $exe=Join-Path $candidate 'candidate.exe'
+          go build -trimpath -o $exe .
+          if($LASTEXITCODE -ne 0 -or !(Test-Path $exe -PathType Leaf)){throw 'Candidate compile failed'}
+          $candidateHash=(Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+          if($candidateHash -eq '4c3060bea22dc07088442fd559e263d4da11c0495a9b39c9535e2fcd3aed90fc'){throw 'Unexpectedly running released rather than candidate binary'}
+          Write-Host "CANDIDATE_EXE_SHA256=$candidateHash"
+          Add-Type -AssemblyName System.Drawing
+          function Make-Png([string]$p,[int]$w,[int]$h,[Drawing.Color]$color) {
+            $bitmap=New-Object System.Drawing.Bitmap($w,$h); $g=[Drawing.Graphics]::FromImage($bitmap)
+            try { $g.Clear($color); $bitmap.Save($p,[Drawing.Imaging.ImageFormat]::Png) } finally {$g.Dispose();$bitmap.Dispose()}
+          }
+          $replacement=Join-Path $root 'replacement.png'
+          Make-Png (Join-Path $desktop 'A.png') 31 23 ([Drawing.Color]::Red)
+          Make-Png (Join-Path $desktop 'C.png') 41 33 ([Drawing.Color]::Blue)
+          Make-Png $replacement 51 43 ([Drawing.Color]::Yellow)
+          "QA_EXE=$exe" >> $env:GITHUB_ENV
+          "QA_DESKTOP=$desktop" >> $env:GITHUB_ENV
+          "QA_DEST=$dest" >> $env:GITHUB_ENV
+          "QA_REPLACEMENT=$replacement" >> $env:GITHUB_ENV
+      - name: Actual API identity regression - before and after plan
+        if: ${{ steps.fixture.outcome == 'success' && !cancelled() }}
+        working-directory: source
+        run: go test -v -run '^TestPickedCopyRejectsSameNameReplacement$' .
+      - name: Candidate full Go test suite
+        if: ${{ steps.fixture.outcome == 'success' && !cancelled() }}
+        working-directory: source
+        run: go test ./...
+      - name: Actual Windows browser - same-name replacement and explicit reselect
+        if: ${{ steps.fixture.outcome == 'success' && !cancelled() }}
+        working-directory: source
+        env:
+          QA_PICK_MODE: replace
+        run: node qa-pick-identity-fix-dec23.cjs
+      - name: Actual Windows browser - pending selection and cancellation race
+        if: ${{ steps.fixture.outcome == 'success' && !cancelled() }}
+        working-directory: source
+        env:
+          QA_PICK_MODE: race
+        run: node qa-pick-identity-fix-dec23.cjs
+      - name: Actual Windows browser - 1000 images 301 selections batch copy
+        if: ${{ steps.fixture.outcome == 'success' && !cancelled() }}
+        working-directory: source
+        env:
+          QA_PICK_MODE: scale
+        run: node qa-pick-identity-fix-dec23.cjs
