@@ -18,7 +18,7 @@ OLD_PE = "4c3060bea22dc07088442fd559e263d4da11c0495a9b39c9535e2fcd3aed90fc"
 PE = None  # Measured on the exact final LF source ZIP with two independent clean builds.
 ID_BLOB = "3f940e7c167e5dde5116ee1db94b6ccde7a18d27"
 VERIFY = "89b96e48a3ed0d26fb340dbfd2230fd5e64d958c"
-REVIEWED = "fd77b58958ebfe9290b2e4fcef3ffeed26f890fa"
+REVIEWED = "1df175adb8c7daa4b78cacbf481785ecf0a2ddd2"
 NEW_PREFIX = "Zhuiguang-v0.28.3-Source/"
 OLD_PREFIX = "Zhuiguang-v0.28.2-Source/"
 WIN_NAME = "Zhuiguang-v0.28.3-Windows-x64.zip"
@@ -35,7 +35,7 @@ FULL = f"{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
 RELEASE = f"{REPO}/releases/tag/v0.28.3"
 SOURCE_LINK = f"{REPO}/releases/download/v0.28.3/{SRC_NAME}"
 RUNTIME_CHANGED = {'source/main.go','source/rebuild_batch.go','source/rebuild_copy.go','source/web/app.js'}
-SOURCE_CHANGED = {README} | RUNTIME_CHANGED
+SOURCE_CHANGED = {README, 'source/web/control.js'} | RUNTIME_CHANGED
 SOURCE_ADDED = {NOTES, 'source/pick_identity_test.go', 'source/qa-pick-identity-fix-dec23.cjs', 'source/qa-pick-nef-perf-dec23.cjs', 'source/qa-pick-1205-dec24.cjs'}
 PORTABLE_ALLOWED = {EXE, README, BUILD, GUIDE, REPORT}
 ASSETS = {
@@ -160,6 +160,7 @@ def main():
     t = git_tree(a.repo, head)
     cand = git_tree(a.repo, VERIFY)
     require(t.get(PATCH, (None, None))[1] == ID_BLOB, "Corrected idphoto.js blob mismatch")
+    require(t['source/web/control.js'][1]=='0f630392b0d976a970c6e97377a8ccf500eaa3c1', 'MCP async mark regression fix blob differs')
     for p in RUNTIME_CHANGED:
         require(t[p] == cand[p], f'Runtime blob differs from tested QA candidate: {p}')
     package = a.root / "packages"
