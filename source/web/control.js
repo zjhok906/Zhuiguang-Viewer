@@ -159,7 +159,7 @@ async function viewer(c){
  }
  else if(c.op==='mark'){
   const map={mode:togglePickMode,toggle:togglePhotoPick,review:togglePickReview,clear:clearPicks,'select-all':()=>pickAll('files'),'select-none':()=>pickAll('none'),inverse:()=>pickAll('inverse'),all:()=>pickAll('all')};
-  if(!Object.hasOwn(map,mode))throw Error('选片指令未知。');map[mode]();
+  if(!Object.hasOwn(map,mode))throw Error('选片指令未知。');await map[mode]();
  }
  else if(c.op==='batch'){
   if(by('batch-dialog').open)throw Error('请先关闭当前批处理窗口。');
