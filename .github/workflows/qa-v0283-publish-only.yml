@@ -1,0 +1,111 @@
+name: Publish the verified v0.28.3 draft only
+on:
+  push:
+    branches: [qa/viewer-v0283-package-gate-dec24]
+    paths: ['.github/workflows/qa-v0283-publish-only.yml']
+permissions:
+  contents: read
+concurrency:
+  group: viewer-v0283-package-verification
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'zjhok906/Zhuiguang-Viewer' && github.ref == 'refs/heads/qa/viewer-v0283-package-gate-dec24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Verify fixed draft and assets, publish, then verify public bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          repo='zjhok906/Zhuiguang-Viewer'
+          tag='v0.28.3'
+          commit='1df175adb8c7daa4b78cacbf481785ecf0a2ddd2'
+          draft_id='495561277'
+          old_id='492637442'
+          if [[ "$GITHUB_REPOSITORY" != "$repo" || "$GITHUB_REF" != 'refs/heads/qa/viewer-v0283-package-gate-dec24' ]]; then
+            echo 'Wrong repository or branch' >&2
+            exit 1
+          fi
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir "$work/draft" "$work/public"
+          cat > "$work/expected.tsv" <<'EOF'
+          Zhuiguang-v0.28.3-Windows-x64.zip|932035433|107753731|0080cd7dd56c5af2bf0d4b105cd26121adff67dc09d5f60bcf6e144982959ee9
+          Zhuiguang-v0.28.3-Source.zip|932035434|1523978|5a8d9f73e0e8b2d507cf07d1000a02a35fa7cfd4813ec75d377c90ed1cc4a83a
+          SHA256SUMS.txt|932035437|195|a84348875291149ad49d9f5aab64471c04316f8aef9758db5a9b753dfdf4d177
+          EOF
+          api() { gh api "repos/$repo/$1"; }
+          public_api() {
+            curl -q --fail --silent --show-error --location --retry 4 --retry-all-errors \
+              --connect-timeout 15 --max-time 90 "https://api.github.com/repos/$repo/$1"
+          }
+          all_refs() {
+            local get="$1"
+            "$get" 'git/ref/heads/main' | jq -e --arg c "$commit" '.ref=="refs/heads/main" and .object.type=="commit" and .object.sha==$c' >/dev/null
+            "$get" "git/ref/tags/$tag" | jq -e --arg c "$commit" --arg t "$tag" '.ref==("refs/tags/"+$t) and .object.type=="commit" and .object.sha==$c' >/dev/null
+          }
+          check_assets() {
+            local json="$1" name id size sha
+            jq -e 'type=="array" and length==3' "$json" >/dev/null
+            while IFS='|' read -r name id size sha; do
+              jq -e --arg n "$name" --argjson i "$id" --argjson s "$size" --arg d "$sha" \
+                '[.[] | select(.name==$n and .id==$i and .size==$s and .state=="uploaded" and .digest==("sha256:"+$d))] | length==1' \
+                "$json" >/dev/null
+            done < "$work/expected.tsv"
+          }
+          check_files() {
+            local dir="$1" name id size sha
+            [ "$(find "$dir" -mindepth 1 -maxdepth 1 -type f -printf . | wc -c)" -eq 3 ]
+            while IFS='|' read -r name id size sha; do
+              [ "$(stat -c %s "$dir/$name")" = "$size" ]
+              printf '%s  %s\n' "$sha" "$dir/$name" | sha256sum --check -
+            done < "$work/expected.tsv"
+            head -n 2 "$work/expected.tsv" | awk -F'|' '{print $4 "  " $1}' | cmp -s - "$dir/SHA256SUMS.txt"
+          }
+          check_old() {
+            "$1" "releases/$old_id" | jq -e --argjson i "$old_id" \
+              '.id==$i and .tag_name=="v0.28.2" and .draft==false and .prerelease==false' >/dev/null
+          }
+          gh api "repos/$repo" | jq -e --arg r "$repo" '.full_name==$r and .private==false and .default_branch=="main"' >/dev/null
+          all_refs api
+          check_old api
+          api 'releases/latest' | jq -e --argjson i "$old_id" '.id==$i and .tag_name=="v0.28.2"' >/dev/null
+          api "releases/$draft_id" | jq -e --argjson i "$draft_id" --arg t "$tag" \
+            '.id==$i and .tag_name==$t and .draft==true and .prerelease==false' >/dev/null
+          api "releases/$draft_id/assets?per_page=100" > "$work/draft-assets.json"
+          check_assets "$work/draft-assets.json"
+          gh release download "$tag" --repo "$repo" --dir "$work/draft"
+          check_files "$work/draft"
+          all_refs api
+          gh release view "$tag" --repo "$repo" --json apiUrl,tagName,isDraft,isPrerelease | jq -e --arg u "https://api.github.com/repos/$repo/releases/$draft_id" --arg t "$tag" \
+            '.apiUrl==$u and .tagName==$t and .isDraft==true and .isPrerelease==false' >/dev/null
+          api "releases/$draft_id/assets?per_page=100" > "$work/draft-assets-final.json"
+          check_assets "$work/draft-assets-final.json"
+          echo "PREPUBLICATION VERIFIED draft=$draft_id tag=$tag main=$commit"
+          gh release edit "$tag" --draft=false --latest --repo "$repo"
+          echo "PUBLISH COMMAND SUCCEEDED id=$draft_id; verify authenticated public release metadata and anonymous asset bytes"
+          verified=0
+          for attempt in 1 2 3 4 5 6; do
+            if api "releases/tags/$tag" | jq -e --argjson i "$draft_id" --arg t "$tag" \
+                '.id==$i and .tag_name==$t and .draft==false and .prerelease==false' >/dev/null &&
+                api 'releases/latest' | jq -e --argjson i "$draft_id" --arg t "$tag" \
+                '.id==$i and .tag_name==$t and .draft==false' >/dev/null; then verified=1; break; fi
+            sleep 5
+          done
+          [ "$verified" -eq 1 ]
+          api "releases/$draft_id/assets?per_page=100" > "$work/public-assets.json"
+          check_assets "$work/public-assets.json"
+          while IFS='|' read -r name id size sha; do
+            curl -q --fail --silent --show-error --location --retry 4 --retry-all-errors \
+              --connect-timeout 15 --max-time 180 --output "$work/public/$name" \
+              "https://github.com/$repo/releases/download/$tag/$name"
+          done < "$work/expected.tsv"
+          check_files "$work/public"
+          all_refs api
+          check_old api
+          echo "PUBLISHED AND PUBLICLY VERIFIED https://github.com/$repo/releases/tag/$tag id=$draft_id main=$commit old_release_id=$old_id"
