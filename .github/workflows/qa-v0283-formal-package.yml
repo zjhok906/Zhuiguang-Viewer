@@ -1,0 +1,294 @@
+name: Stage reviewed v0.28.3 draft after canonical Windows QA
+on:
+  push:
+    branches: [qa/viewer-v0283-package-gate-dec24]
+    paths:
+      - '.github/workflows/qa-v0283-formal-package.yml'
+permissions:
+  contents: read
+concurrency:
+  group: viewer-v0283-package-verification
+  cancel-in-progress: false
+env:
+  PYTHONUTF8: '1'
+  ZG_REVIEWED: 'fd77b58958ebfe9290b2e4fcef3ffeed26f890fa'
+  ZG_VERIFIED_RUNTIME: '89b96e48a3ed0d26fb340dbfd2230fd5e64d958c'
+  ZG_SOURCE_BLOB: '3f940e7c167e5dde5116ee1db94b6ccde7a18d27'
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/qa/viewer-v0283-package-gate-dec24'
+    permissions:
+      contents: write
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '${{ env.ZG_REVIEWED }}'
+          fetch-depth: 0
+          path: release-candidate
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.13'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build final LF Source ZIP, compile it, then build and reopen final Windows ZIP
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'zg-v0283-formal-qa'
+          $candidate=Join-Path $env:GITHUB_WORKSPACE 'release-candidate'
+          $qa=Join-Path $env:GITHUB_WORKSPACE 'qa-gate/package'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $actual=(git -C "$candidate" rev-parse HEAD).Trim()
+          if($LASTEXITCODE -ne 0 -or $actual -ne $env:ZG_REVIEWED){throw 'Wrong reviewed source commit'}
+          git -C "$candidate" cat-file -e "$($env:ZG_VERIFIED_RUNTIME)^{commit}"
+          if($LASTEXITCODE -ne 0){
+            git -C "$candidate" fetch --no-tags origin $env:ZG_VERIFIED_RUNTIME
+            if($LASTEXITCODE -ne 0){throw 'Could not resolve already-tested runtime commit'}
+          }
+          git -C "$candidate" diff --quiet $env:ZG_VERIFIED_RUNTIME HEAD -- source/main.go source/rebuild_batch.go source/rebuild_copy.go source/web/app.js
+          if($LASTEXITCODE -ne 0){throw 'Reviewed source tree differs from already-tested runtime'}
+          git -c core.autocrlf=false -c core.eol=lf -C "$candidate" archive --format=zip --output="$root/tracked.zip" $env:ZG_REVIEWED
+          if($LASTEXITCODE -ne 0){throw 'Git archive of exact reviewed tree failed'}
+          Invoke-WebRequest 'https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.28.2/Zhuiguang-v0.28.2-Windows-x64.zip' -OutFile "$root/old-windows.zip"
+          Invoke-WebRequest 'https://github.com/zjhok906/Zhuiguang-Viewer/releases/download/v0.28.2/Zhuiguang-v0.28.2-Source.zip' -OutFile "$root/old-source.zip"
+          python "$qa/pack_v0283.py" "$root" "$candidate" "$root/old-windows.zip" "$root/old-source.zip" "$root/tracked.zip" "$root/compiled.exe" "$qa/便携版测试说明-v0.28.3.md"
+          if($LASTEXITCODE -ne 0){throw 'Packaging, re-extraction or membership check failed'}
+          Get-Content -LiteralPath "$root/packages/SHA256SUMS.txt"
+          $pe=(Get-FileHash -LiteralPath "$root/reopened-windows/追光看图.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content $env:GITHUB_ENV "ZG_BIN_SHA256=$pe"
+          Add-Content $env:GITHUB_ENV "ZG_PKG_ROOT=$root"
+          Add-Content $env:GITHUB_ENV "ZG_FINAL_EXTRACT=$root/reopened-windows"
+          Add-Content $env:GITHUB_ENV "ZG_BIN=$root/reopened-windows/追光看图.exe"
+
+      - name: Check final LF PE entry, unit/PSD smoke, and full Windows callbacks
+        timeout-minutes: 32
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=$env:ZG_PKG_ROOT
+          $src="$root/reopened-source/Zhuiguang-v0.28.3-Source/source"
+          $qa=Join-Path $env:GITHUB_WORKSPACE 'qa-gate'
+          $env:ZG_TEST_EDGE="${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if(!(Test-Path -LiteralPath $env:ZG_TEST_EDGE)){throw 'Windows Edge missing'}
+          $env:ZG_CHROME=$env:ZG_TEST_EDGE
+          $env:ZG_ID_GROUP="$root/samples/group.jpg"
+          $env:ZG_FIXTURE_DIR="$root/samples"
+          New-Item -ItemType Directory -Path "$root/node","$root/samples","$root/proof" | Out-Null
+          npm install --prefix "$root/node" --no-save --ignore-scripts playwright@1.62.1
+          if($LASTEXITCODE -ne 0){throw 'Playwright npm setup failed'}
+          $env:NODE_PATH="$root/node/node_modules"
+          Push-Location $src
+          try {
+            if(Test-Path build){throw 'Unexpected build directory in reopened Source ZIP'}
+            New-Item -ItemType Directory -Path build | Out-Null
+            New-Item -ItemType Junction -Path build/win -Target $env:ZG_FINAL_EXTRACT | Out-Null
+            $linked=(Get-FileHash -LiteralPath 'build/win/追光看图.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+            if($linked -ne $env:ZG_BIN_SHA256){throw 'Legacy test paths do not resolve to the reopened final PE'}
+            $env:CGO_ENABLED='0'
+            $env:GOTOOLCHAIN='local'
+            $pc=Join-Path $env:ZG_FINAL_EXTRACT 'codecs/photocraft-cli.exe'
+            if(!(Test-Path -LiteralPath $pc -PathType Leaf)){throw "Missing native PhotoCraft in reopened Windows package: $pc"}
+            $pc=(Resolve-Path -LiteralPath $pc).Path
+            $pcHash=(Get-FileHash -LiteralPath $pc -Algorithm SHA256).Hash.ToLowerInvariant()
+            if($pcHash -ne 'd8f8418cd896618dda44d313d6ab6deaf95a17c90aaedcbfacebf10b586f5849'){throw "Unexpected package PhotoCraft SHA: $pcHash"}
+            $env:ZG_TEST_PHOTOCRAFT=$pc
+            "GO_NATIVE_PHOTOCRAFT=$pc SHA256=$pcHash"
+            go test -v -count=1 -buildvcs=false ./...
+            if($LASTEXITCODE -ne 0){throw 'Go regression against the reopened LF source failed'}
+            $env:ZG_TEST_PHOTOCRAFT='bundled'
+            $env:ZG_FIXTURE=(go mod download -json github.com/esimov/pigo@v1.4.6 | ConvertFrom-Json).Dir
+            if($LASTEXITCODE -ne 0 -or !$env:ZG_FIXTURE){throw 'Missing fixture module'}
+            $env:ZG_FIXTURE=Join-Path $env:ZG_FIXTURE 'testdata/sample.jpg'
+            if((Get-FileHash $env:ZG_FIXTURE).Hash -ne '09ee4f7085e1eee6f48d3a2b11791c4c008e2dc0c6b2b2462067104e3030915e'){throw 'Fixture mismatch'}
+            python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+            if($LASTEXITCODE -ne 0){throw 'Pillow setup failed'}
+            @'
+          import os
+          from pathlib import Path
+          from PIL import Image
+          source = Image.open(os.environ['ZG_FIXTURE']).convert('RGB')
+          tile = source.resize((960, 1200), Image.Resampling.LANCZOS)
+          dest = Path(os.environ['ZG_FIXTURE_DIR'])
+          single = Image.new('RGB', (1600, 2300), (225, 228, 235))
+          single.paste(tile, (320, 400))
+          single.save(dest/'single.jpg', quality=94)
+          group = Image.new('RGB', (2800, 2100), (225, 228, 235))
+          group.paste(tile, (300, 360))
+          group.paste(tile, (1550, 460))
+          group.save(dest/'group.jpg', quality=94)
+          '@ | python -
+            if($LASTEXITCODE -ne 0){throw 'Fixture composition failed'}
+            node "$qa/package/qa-v0282-extracted-entry.cjs" "$root/samples/single.jpg"
+            if($LASTEXITCODE -ne 0){throw 'Reopened final PE entry or visible CPAL attribution failed'}
+            node "$qa/qa-psd-mixed-gate.cjs" "$root/samples/single.jpg"
+            if($LASTEXITCODE -ne 0){throw 'Reopened final PE PSD and JPEG mixed batch regression'}
+            node qa-idphoto-units-windows.cjs "$root/samples/single.jpg"
+            if($LASTEXITCODE -ne 0){throw 'Reopened final PE unit/crop/MCP regression'}
+            $bundle=Join-Path $env:ZG_FINAL_EXTRACT 'codecs/matting'
+            $models=@{
+              'ort.wasm.min.js'='65e09376df69107e881b5c34d2d37aed333a366b6d941073ec518168e269b87d'
+              'ort-wasm-simd-threaded.mjs'='30dd851d9c00622940500f71ddd2ff8820c5cb65270816080175b958705385a8'
+              'ort-wasm-simd-threaded.wasm'='71aef04959c5c1b6de461b6538e2058e306610034a85aad2742d0c7fd4533fe4'
+              'modnet-portrait.onnx'='07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9'
+            }
+            foreach($f in $models.Keys){if((Get-FileHash "$bundle/$f").Hash -ne $models[$f]){throw "Asset hash mismatch: $f"}}
+            Invoke-WebRequest 'https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/astronaut.png' -OutFile "$root/samples/nasa.png"
+            if((Get-FileHash "$root/samples/nasa.png").Hash -ne '88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5'){throw 'Public matte photo hash mismatch'}
+            @'
+          from pathlib import Path
+          from PIL import Image
+          import os
+          p=Path(os.environ['ZG_FIXTURE_DIR'])
+          im=Image.open(p/'nasa.png').convert('RGB').crop((105,0,350,306)).resize((980,1224),Image.Resampling.LANCZOS)
+          canvas=Image.new('RGB',(1400,1670),(201,193,180))
+          canvas.paste(im,(188,220))
+          canvas.save(p/'NASA-demo.jpg',quality=94)
+          '@ | python -
+            if($LASTEXITCODE -ne 0){throw 'Matte test photo preparation failed'}
+            $env:ZG_TEST_DECODER_FIXTURE="$root/samples/decoder-fixture.tif"
+            [IO.File]::WriteAllBytes($env:ZG_TEST_DECODER_FIXTURE,[Convert]::FromBase64String('SUkqABAHAACACwxHiBQSBwWEQeFQaGQmGwuHRGIROHxWJRaKReNRmORiPRuPx2QSORSWQyeSSiTSmWSuXSqYS2Yy+ZTWaTeZzmbTqcTufT2gTyhT+h0GiUejUmi0ukUylU2oU+pU6qVGq1OrVmsVur12tV6uV+xWGyWCzWOz2W0Wu1W202+2XC3XG6XO7XK8XW83e9X2+X+94G/YLAYPDYXEYTFYfF4nGY/HZHG5PIZTJZXMZfNZbOZnO5vPaHQaPP6XRabSafVanWajXavX63YbPZbXY7fabjbbnebvfbrgb3g7/hcXicfh8njcrkcvnc3oczpc/p9Hqdfrdnq9vsdztd3wd/xd7yeHy+Pzen0evz+31e72e/5fH6fD7fP7/XqOFSlX+P8/r/wFAMCQBA0BwM/EFP08cEQdAsHwPCEJwlCsIv/Bb8w0ysLwpDsLQ9EMQRHD8MxNBiuw/FURRXEkWRfFwqxPDcUJlFsbxhHEYx1HUZx9FEeRzIUdyHIMiQrH8aPJI0mSLJ0jybI8kym1soytJ8ryhLEKSpJTPSzMEty1McwxHLszrLMs1TFNcyTFNEvTTNk5zdOs2zvAs4T0l88TtOk+0BGE9zinNAz9Q9DUTEVB0HRVET/SFH0lBFGRqilHUxSNM0m/tKyVTdQU1UVORjTz31DUlUVVOlTO1VdU1HV9HVa5NZVjW9YVzLNaNzW1dVxX0+15KtgWLX9j2DIdhs5ZNkWNZthUs6VoWfatnWvCNlsHalsWtbky20u9v29clu3NcK33GgBVcKlgUEgcFhEHhUGhkJhsLh0RiETh8ViUWikXjUZjkYj0aFhiPEhkcikknk0pksrlEslUtmEvmUumkxmszm05nE7PEdjcfn1BoFDn9FoVGolHpVJplIkE8nU3qVRqlQq1Tq9VrE9ptLp1esFdsVfsdhslns0HrVrrNtrdst9uuFpst1tF2ul3vV5vljuF/uWBuODwFbvt7vGJxGLw+NxVmwuRwWSwmTnmOxmPzWZzmYz12ymhy2V0mirmdzef1Gr1Wtzem2Gj2OllWu1mp3G33W2vOz32y4Gk3m54e74nH41P2nL3/M4Mk4vR5HS5PUyHP7HO7WF63T73V7/dxfN8nZ03i9Hh9Xg9k+8vb83x0/p9vr+n33Pv/Xyuf2/z6wA/D2P2+ECtnAUEP/BMAqbAkHP4mcFwlBUKQYvUHwNCDDQrCcLQ7D6CQxET5RBD0ORPEynRHDMWKjEsXxRGDdRXGjgxlG8Yxy5MaxbDToR1HEUyC1UeSKwUhyBJMhPXI0eydJElyjKDDybKqrynJUsSlBsfS7JybS1MMszGiMrS+7MxS3NU0ozM03QjMk2TjOblTfM7lzlNc6S1O0+pFPNAT3Cs/Tu7lBT1RFAzLL1CUNRND0VBdG0Y0dI0hS8LUnQtK0xS1HxTTVCU9UdOtBSlN1RH9P1JVcUVDU9HVZWVS0XVNYVu+daVnVrOVfW08V1YNePFX1fV3Y9MWLXDKWRYdhK9ZVf2ZZ9qWc1do2jZttSVbFlxtatt2stVvWlciW3DdD/27csWXTcVaXXeLa3Bel3oReV2Obd19vzc1/Xyy9635AF8YLOF7YHAWDYBO+E4E5GF4jgOEYfRGJYZDGHYpHd/4vjOK41aGO5HjFv43kK/ZJj1/5Rk6iZXkuY3PkGaLPmGbzRmtw5xmWVYnlsg55oUNaBOmh56mgSC0JulaZpem6hp+padqmo6rqerazrGt6vruta9rmv7FsOybBs2x7Psu0bXtW27Tt+2bht1o7juu3btuW87xve777vW/b5v/BcDwnAaXunDcHxPC8VxvGcfxfI8dyXIcmJvEctyvNcpznM87zfPdD0G8cx0fP9P0XUdN1PWdX12udL1XZdb2fX9p2/bdzsvY9x2vfd74HdeD3/Gd54Xj+J5Ph+X5HgeN5Xm+j6Hp+Z6ni58rfper7fte763v7N5/ufB73x/N8vV/F9HyfZ8/2/Xxv1ff+f3fr+H79h7Co/x+36f4/9/zh39E8gA/2A0BYEPUflAeAMDIHQJdZAuCEE4GwUge7uAZUoLQbgrB2C78YMk2g5B+EcJYPNNglCeFUJIVwmcvCEmcLoZQthpA6FMLIcQzhy+2G8OofQ1h+4KHsQIiQ7iM9qIcR4ixBiY36JMTYlRRig1+J8S4rRSiu5WKsWIuRTiy/lpD+4vxdjHF6EEYYCRljVGSNj140QajXGaOUcYBRvhFHSNseI5tUi3HuP0eoeQwaTICPMhY9x9kJH+Qz9JESLkdIp8sjZISJko8uSUlZJyPeVJeTUnZMu2k5J+TEo3QyhlJKKTznWjyrkFKyO0rZYSvllK6WksZayzltLmXEu5by9l1L6Xkv5hTBmJMCY0w5jzFmRMuZUzZkzPmZMAgIAKAAABAwABAAAAgAAAAAEBAwABAAAAoAAAAAIBAwADAAAAjgcAAAMBAwABAAAABQAAAAYBAwABAAAAAgAAABEBBAABAAAACAAAABUBAwABAAAAAwAAABYBAwABAAAAoAAAABcBBAABAAAACAcAABwBAwABAAAAAQAAAAAAAAAIAAgACAA='))
+            node qa-idphoto.cjs "$root/samples/single.jpg"
+            if($LASTEXITCODE -ne 0){throw 'Certificate workflow failed'}
+            $nikon=@{
+              '6617'='c13a8675294456b9c979e6c1e556951654f35377b2870af2874bfb556f21ce40'
+              '6616'='82df041542b8d328738443bb5ff3373b396e406ecc8cbe7dc3b35252790c53e7'
+              '6618'='ea8b093cd11c946c5eeb501b775859e8e617ce1d79577abc41b233c339e4004c'
+            }
+            foreach($id in $nikon.Keys){
+              $f="$root/samples/$id.NEF"
+              Invoke-WebRequest "https://raw.pixls.us/getfile.php/$id/nice/Nikon%20-%20Z%208%20-%208bit%208bit%20compressed%20%283%3A2%29.NEF" -OutFile $f
+              if((Get-FileHash $f).Hash -ne $nikon[$id]){throw "Nikon sample hash mismatch: $id"}
+            }
+            $env:ZG_RAW_QA_SCREENSHOT="$root/proof/raw-batch.png"
+            node qa-raw-batch.cjs $env:ZG_BIN "$root/samples" $env:ZG_TEST_EDGE snapshot
+            if($LASTEXITCODE -ne 0){throw 'Combined native RAW workflow failed'}
+            node qa-id-matte.cjs "$root/samples/NASA-demo.jpg" "$root/proof/id-photo-matte.png"
+            if($LASTEXITCODE -ne 0){throw 'Offline person matting workflow failed'}
+            foreach($f in @('qa-workflow.cjs','qa-replace.cjs','qa-control.cjs','qa-studio.cjs','qa-model.cjs','qa-buttons.cjs','qa-menus.cjs')){
+              Write-Output "RUN $f"
+              node $f "$root/samples/single.jpg"
+              if($LASTEXITCODE -ne 0){throw "FAILED $f"}
+            }
+            # Actual additional selection QA against the reopened final portable EXE.
+            $pickRoot=Join-Path $root 'pick-regressions'
+            $desktop=Join-Path $pickRoot 'input'
+            $dest=Join-Path $pickRoot 'output'
+            New-Item -ItemType Directory -Path $desktop,$dest -Force | Out-Null
+            Add-Type -AssemblyName System.Drawing
+            function Make-Png([string]$p,[int]$w,[int]$h,[Drawing.Color]$color) {
+              $bitmap=New-Object System.Drawing.Bitmap($w,$h); $g=[Drawing.Graphics]::FromImage($bitmap)
+              try { $g.Clear($color); $bitmap.Save($p,[Drawing.Imaging.ImageFormat]::Png) } finally {$g.Dispose();$bitmap.Dispose()}
+            }
+            $replacement=Join-Path $pickRoot 'replacement.png'
+            Make-Png (Join-Path $desktop 'A.png') 31 23 ([Drawing.Color]::Red)
+            Make-Png (Join-Path $desktop 'C.png') 41 33 ([Drawing.Color]::Blue)
+            Make-Png $replacement 51 43 ([Drawing.Color]::Yellow)
+            $env:QA_EXE=$env:ZG_BIN
+            $env:QA_DESKTOP=$desktop
+            $env:QA_DEST=$dest
+            $env:QA_REPLACEMENT=$replacement
+            foreach($mode in @('replace','race','scale')){
+              $env:QA_PICK_MODE=$mode
+              node qa-pick-identity-fix-dec23.cjs
+              if($LASTEXITCODE -ne 0){throw "Reopened PE pick regression failed: $mode"}
+            }
+            node qa-pick-1205-dec24.cjs
+            if($LASTEXITCODE -ne 0){throw 'Reopened PE 1205 selected photos regression failed'}
+            $rawRoot=Join-Path $pickRoot 'raw'
+            New-Item -ItemType Directory -Path $rawRoot | Out-Null
+            foreach($id in @('6617','6616','6618')){
+              Copy-Item -LiteralPath "$root/samples/$id.NEF" -Destination "$rawRoot/$id.NEF"
+              if((Get-FileHash "$rawRoot/$id.NEF").Hash -ne $nikon[$id]){throw "RAW pick fixture drift: $id"}
+            }
+            $env:QA_NEF_ROOT=$rawRoot
+            node qa-pick-nef-perf-dec23.cjs
+            if($LASTEXITCODE -ne 0){throw 'Reopened PE 36 NEF selection/copy verification failed'}
+            if((Get-FileHash -LiteralPath $env:ZG_BIN).Hash.ToLowerInvariant() -ne $env:ZG_BIN_SHA256){throw 'Reopened PE changed during QA'}
+            Write-Output 'FINAL LF WINDOWS GATE PASSED (actual reopened final PE; no registry change or external model test; all selection regressions; stage draft only after PASS)'
+          } finally {Pop-Location}
+
+      - name: Stage only verified draft release and re-download each asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $repo='zjhok906/Zhuiguang-Viewer'
+          $tag='v0.28.3'
+          $previousMain='82870f2f8f61bedb5d9a0720b560262b46de70af'
+          if($env:GITHUB_REPOSITORY -ne $repo -or $env:GITHUB_REF -ne 'refs/heads/qa/viewer-v0283-package-gate-dec24'){throw 'Wrong staging repository or branch'}
+          $meta=gh api "repos/$repo" | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $meta.private -ne $false -or $meta.default_branch -ne 'main'){throw 'Not the approved public repository'}
+          $main=gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha'
+          if($LASTEXITCODE -ne 0 -or $main -ne $previousMain){throw 'Main changed; do not stage'}
+          $local=(git -C "$env:GITHUB_WORKSPACE/release-candidate" rev-parse HEAD).Trim()
+          if($LASTEXITCODE -ne 0 -or $local -ne $env:ZG_REVIEWED){throw 'Reviewed checkout mismatch'}
+          $matches=gh api --paginate "repos/$repo/git/matching-refs/tags/$tag" --jq '.[] | select(.ref == "refs/tags/v0.28.3") | .ref'
+          if($LASTEXITCODE -ne 0 -or $matches){throw 'Existing tag or tag-list error; do not overwrite'}
+          $released=gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.28.3") | .id'
+          if($LASTEXITCODE -ne 0 -or $released){throw 'Existing release/draft or list error'}
+          $root=$env:ZG_PKG_ROOT
+          $p=Join-Path $root 'packages'
+          $names=@('Zhuiguang-v0.28.3-Windows-x64.zip','Zhuiguang-v0.28.3-Source.zip','SHA256SUMS.txt')
+          $localFiles=@{}
+          foreach($name in $names){
+            $file=Get-Item -LiteralPath (Join-Path $p $name)
+            $localFiles[$name]=@{size=$file.Length;sha=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+            "STAGE_LOCAL $name size=$($localFiles[$name].size) SHA256=$($localFiles[$name].sha)"
+          }
+          $lines=@(Get-Content -LiteralPath (Join-Path $p 'SHA256SUMS.txt') | Where-Object {$_ -ne ''})
+          if($lines.Count -ne 2){throw 'Unexpected SHA table shape'}
+          foreach($name in $names[0..1]){
+            if(@($lines | Where-Object {$_ -eq "$($localFiles[$name].sha)  $name"}).Count -ne 1){throw "SHA table mismatch: $name"}
+          }
+          if((Get-FileHash -LiteralPath $env:ZG_BIN -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:ZG_BIN_SHA256){throw 'Final tested PE changed'}
+          gh api --method POST "repos/$repo/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:ZG_REVIEWED" | Out-Null
+          if($LASTEXITCODE -ne 0){throw 'Tag create failed; stop without deleting anything'}
+          $actual=gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha'
+          if($LASTEXITCODE -ne 0 -or $actual -ne $env:ZG_REVIEWED){throw 'Tag SHA mismatch'}
+          $notes=Join-Path $root 'reopened-source/Zhuiguang-v0.28.3-Source/RELEASE-NOTES-0.28.2.md'
+          gh release create $tag --draft --verify-tag --latest=false --repo $repo --notes-file $notes --title '追光看图 v0.28.3｜选片与复制安全修正'
+          if($LASTEXITCODE -ne 0){throw 'Draft create failed; verify remote before retry'}
+          $assetPaths=@($names | ForEach-Object {Join-Path $p $_})
+          gh release upload $tag @assetPaths --repo $repo
+          if($LASTEXITCODE -ne 0){throw 'Upload failed; draft retained without overwrite'}
+          $draftLines=gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.28.3")'
+          if($LASTEXITCODE -ne 0 -or !$draftLines){throw 'Draft readback failed'}
+          $draft=($draftLines -join "`n") | ConvertFrom-Json
+          if($draft.draft -ne $true -or $draft.tag_name -ne $tag -or !$draft.id){throw 'Unexpected release state'}
+          $assets=@(gh api "repos/$repo/releases/$($draft.id)/assets?per_page=100" | ConvertFrom-Json)
+          if($LASTEXITCODE -ne 0 -or $assets.Count -ne 3){throw 'Unexpected asset inventory'}
+          foreach($name in $names){
+            $asset=@($assets | Where-Object {$_.name -eq $name})
+            if($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or $asset[0].size -ne $localFiles[$name].size){throw "Asset metadata mismatch: $name"}
+            if($asset[0].digest -and $asset[0].digest -ne "sha256:$($localFiles[$name].sha)"){throw "Server digest mismatch: $name"}
+            "STAGE_ASSET $name id=$($asset[0].id) size=$($asset[0].size) digest=$($asset[0].digest)"
+          }
+          $verify=Join-Path $root 'draft-download-verification'
+          New-Item -ItemType Directory -Path $verify | Out-Null
+          gh release download $tag --repo $repo --dir $verify
+          if($LASTEXITCODE -ne 0){throw 'Draft asset download failed'}
+          foreach($name in $names){
+            $copy=Get-Item -LiteralPath (Join-Path $verify $name)
+            $hash=(Get-FileHash -LiteralPath $copy.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if($copy.Length -ne $localFiles[$name].size -or $hash -ne $localFiles[$name].sha){throw "Downloaded asset differs: $name"}
+            "STAGE_READBACK $name SHA256=$hash"
+          }
+          $mainRecheck=gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha'
+          if($LASTEXITCODE -ne 0 -or $mainRecheck -ne $previousMain){throw 'Main changed during staging; keep draft unpublished'}
+          $tagRecheck=gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha'
+          if($LASTEXITCODE -ne 0 -or $tagRecheck -ne $env:ZG_REVIEWED){throw 'Tag changed during staging; keep draft unpublished'}
+          $still=gh api "repos/$repo/releases/$($draft.id)" | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $still.draft -ne $true -or $still.tag_name -ne $tag){throw 'Draft changed during staging'}
+          "DRAFT VERIFIED id=$($draft.id) url=$($draft.html_url) tag=$tag sha=$actual; ROOT PUBLISH ONLY AFTER REVIEW"
