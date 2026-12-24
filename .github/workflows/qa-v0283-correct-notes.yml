@@ -1,0 +1,52 @@
+name: Correct v0.28.3 release notes only
+on:
+  push:
+    branches: [qa/viewer-v0283-package-gate-dec24]
+    paths: ['.github/workflows/qa-v0283-correct-notes.yml']
+permissions:
+  contents: read
+jobs:
+  notes:
+    if: github.repository == 'zjhok906/Zhuiguang-Viewer' && github.ref == 'refs/heads/qa/viewer-v0283-package-gate-dec24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Verify exact published release and update description only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          repo='zjhok906/Zhuiguang-Viewer'
+          release='495561277'
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          cat > "$work/notes.md" <<'EOF'
+          # 追光看图 v0.28.3｜选片与复制安全修正
+          
+          本次修复选片后的同名文件被替换、以及身份核对尚未完成就点击复制可能漏片的问题。选中的原图会重新核对文件内容；更换了内容的同名文件不会悄悄沿用旧选中状态。复制清单等待核对完成才可提交，取消选择后不会被迟到的核对结果恢复。复制不修改原图，也不覆盖已存在的目标文件。助手 MCP 选片操作同步等待核对完成。
+          
+          - Windows 正式便携包实测：同名替换、取消/延迟核对、301 张跨批复制、1,500 张不同小合成图片中选 1,205 张的复制，全数独立核对 SHA-256，未选 295 张无混入，全部源文件保持不变。
+          - 36 个实际 Nikon Z8 NEF 文件约 1.82 GB（3 个公开原始样本复用），36/36 逐文件 SHA-256 一致。此测试不代表数千张不同 RAW 的速度，也不是用户电脑上的测试。
+          - 原有 205 项逻辑操作、138 个界面与菜单按钮回归，包括证件照等价单位切换、PSD/JPEG 批转（原尺寸 PNG）、三种 Nikon Z8 NEF 的 16 位 TIFF/ICC、本地抠图、排版、作业找回及助手 MCP，已在正式 Windows 包重开验收。
+          - 模型测试使用本机 OpenAI-compatible 协议模拟服务；Windows 文件关联使用模拟注册表。PSD 特殊完整色彩配置、其他 RAW 机型和实际打印机留边不在本次专项验证范围。
+          - Windows x64 便携版请完整解压，保留 `codecs/` 和 `授权说明/`，双击 `追光看图.exe`。提供源码及 SHA256 校验表。
+          
+          [Windows 正式包全套验收](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51497411760) · [公开发行资产验证](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51499027976) · [CPAL 1.0](LICENSE) · 商业合作：zhang_906@outlook.com
+          EOF
+          gh api "repos/$repo/releases/$release" > "$work/before.json"
+          jq -e '.id==495561277 and .tag_name=="v0.28.3" and .draft==false and .prerelease==false and (.body|startswith("# 追光看图 v0.28.2"))' "$work/before.json" >/dev/null
+          jq -e '[.assets[].id]|sort==[932035433,932035434,932035437]' "$work/before.json" >/dev/null
+          gh api "repos/$repo/git/ref/tags/v0.28.3" | jq -e '.object.sha=="1df175adb8c7daa4b78cacbf481785ecf0a2ddd2"' >/dev/null
+          gh api "repos/$repo/releases/latest" | jq -e '.id==495561277' >/dev/null
+          jq -Rs '{body:.}' "$work/notes.md" > "$work/request.json"
+          gh api --method PATCH "repos/$repo/releases/$release" --input "$work/request.json" > /dev/null
+          gh api "repos/$repo/releases/$release" > "$work/after.json"
+          jq -r .body "$work/after.json" | sed '${/^$/d;}' > "$work/check.md"
+          cmp "$work/notes.md" "$work/check.md"
+          jq -S '{id,tag_name,name,draft,prerelease,assets:[.assets[]|{id,name,size,digest}]}' "$work/before.json" > "$work/before-meta.json"
+          jq -S '{id,tag_name,name,draft,prerelease,assets:[.assets[]|{id,name,size,digest}]}' "$work/after.json" > "$work/after-meta.json"
+          cmp "$work/before-meta.json" "$work/after-meta.json"
+          echo 'RELEASE NOTES VERIFIED, ASSETS AND RELEASE ID UNCHANGED'
