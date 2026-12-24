@@ -63,7 +63,7 @@
 
 ### v0.28.3｜选片与复制安全修正
 
-- 对已选照片核对文件内容身份。同名文件被替换时，不把新内容误作原先选中的照片；核对尚未结束时不可开始复制，可避免漏片。明确重新选择后可正常复制。
+- 对已完成选片的照片核对文件内容身份。随后同名文件被替换时，不把新内容误作原先选中的照片；核对尚未结束时不可开始复制，可避免漏片。明确重新选择后可正常复制。
 - Windows 独立候选测试：1000 张合成图中复制 301 张；1500 张不同合成图中非连续选中并复制 1205 张，逐件 SHA-256 一致，无误复制，原图未改动。另用 3 个公开 Nikon Z8 NEF 样本组成 36 文件（约 1.82 GB）验证实际复制内容；这不是千张 RAW 性能测试。
 - [同名替换及等待核对测试](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51338109252) · [RAW 复制候选测试](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51342517891) · [1205 张候选测试](https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51492674773) · [v0.28.3 版本说明及完整源码](https://github.com/zjhok906/Zhuiguang-Viewer/releases/tag/v0.28.3)
 
