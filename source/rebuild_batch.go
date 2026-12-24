@@ -41,6 +41,7 @@ type rebuildBatchParams struct {
 	Width, Height, Percent                      int
 	Exact                                       bool
 	Names                                       []string
+ PickSHA []string
 	Quality                                     int
 }
 type rebuildBatchItem struct {
@@ -89,6 +90,10 @@ func (state *rebuildBatchState) handle(w http.ResponseWriter, r *http.Request, o
 		http.Error(w, "路径、数量或质量不正确", 400)
 		return
 	}
+ if len(p.PickSHA)>0 {
+  if p.Op!="copy" || len(p.PickSHA)!=len(p.Names){ http.Error(w,"无效选片凭据",400);return }
+  for _,digest:=range p.PickSHA { if x,e:=hex.DecodeString(digest);e!=nil || len(x)!=32 || digest!=strings.ToLower(digest){http.Error(w,"无效选片凭据",400);return} }
+ }
 	if !run {
 		t := make([]byte, 18)
 		if _, e := rand.Read(t); e != nil {
@@ -170,8 +175,11 @@ func (state *rebuildBatchState) handle(w http.ResponseWriter, r *http.Request, o
 		if p.Op == "copy" || p.Op == "move" {
 			transfer := rebuildCopyVerified
 			if p.Op == "move" {
-				transfer = rebuildMoveVerified
-			}
+                transfer = rebuildMoveVerified
+            } else if len(p.PickSHA)>0 {
+                // Plan rows preserve input order, including errors.
+                transfer=func(src,dst string)error{return rebuildCopyPicked(src,dst,p.PickSHA[i])}
+            }
 			if e := transfer(path, filepath.Join(plan.dst, row.To)); e != nil {
 				row.Error = e.Error()
 			} else {

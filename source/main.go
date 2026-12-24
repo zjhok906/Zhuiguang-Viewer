@@ -728,6 +728,7 @@ func routes(host, key, home string, stop func()) http.Handler {
 			rebuildSetting(w, r, origin, strings.TrimPrefix(q, "api/"))
 			return
 		}
+        if q=="api/pick/identity" { servePickIdentity(w,r,origin); return }
 		if q == "api/batch/plan" || q == "api/batch/run" {
 			rebuiltBatch.handle(w, r, origin, q == "api/batch/run")
 			return
