@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 env:
   PYTHONUTF8: '1'
-  ZG_REVIEWED: 'fd77b58958ebfe9290b2e4fcef3ffeed26f890fa'
+  ZG_REVIEWED: '1df175adb8c7daa4b78cacbf481785ecf0a2ddd2'
   ZG_VERIFIED_RUNTIME: '89b96e48a3ed0d26fb340dbfd2230fd5e64d958c'
   ZG_SOURCE_BLOB: '3f940e7c167e5dde5116ee1db94b6ccde7a18d27'
 jobs:
