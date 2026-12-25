@@ -29,7 +29,7 @@ jobs:
           $repo=(Get-Location).Path
           $expectedDiff=@('README.md','RELEASE-NOTES-0.28.4.md','source/psd_global_padding_extra_test.go','source/psd_icc_precision_test.go','source/psd_independent_edges_test.go','source/psd_independent_selection_test.go','source/rebuild_batch.go','source/rebuild_formats.go','source/studio_icc.go','source/web/index.html','transparent.psd')
           $qaOnly=@('.github/workflows/qa-psd16-icc-native.yml','.github/workflows/qa-psd16-v0284-final.yml','qa/psd16-candidate-manifest.json','qa/verify-psd16-loopback.cjs','qa/verify-psd16-native.ps1','qa/verify-v0284.ps1')
-          if((git rev-parse HEAD^).Trim() -ne $candidate){throw 'wrong exact candidate parent'}
+          if((git rev-parse HEAD^).Trim() -ne '9968fedff8001db496a17688828c761991da05b1'){throw 'wrong exact candidate parent'}
           if($LASTEXITCODE -ne 0){throw 'git parent query failed'}
           $changes=@(git -c core.quotepath=false diff --name-only $baseline $candidate)
           if($LASTEXITCODE -ne 0 -or (Compare-Object ($changes|Sort-Object) (($expectedDiff+$qaOnly)|Sort-Object))){throw 'candidate change whitelist mismatch'}
@@ -45,8 +45,8 @@ jobs:
           $output=Join-Path $repo 'release-artifacts'
           New-Item -ItemType Directory -Path $output|Out-Null
           $expectedPE='1688f2e4878c9c29c687d27fffd898d6a3194c90d34e89defb5fc3573fec3076'
-          function H([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
-          function CheckHash([string]$p,[string]$sha){if((H $p) -ne $sha){throw "hash mismatch $p"}}
+          function Get-ReleaseSha256([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
+          function CheckHash([string]$p,[string]$sha){if((Get-ReleaseSha256 $p) -ne $sha){throw "hash mismatch $p"}}
           CheckHash (Join-Path $runtime '追光看图.exe') $expectedPE
           $sourcezip=Join-Path $output 'Zhuiguang-v0.28.4-Source.zip'
           $winzip=Join-Path $output 'Zhuiguang-v0.28.4-Windows-x64.zip'
@@ -71,7 +71,7 @@ jobs:
           $runtimeOriginal=@{}
           Get-ChildItem -LiteralPath $runtime -Recurse -File -Force|ForEach-Object{
             $rel=[IO.Path]::GetRelativePath($runtime,$_.FullName).Replace('\','/')
-            $runtimeOriginal[$rel]=H $_.FullName
+            $runtimeOriginal[$rel]=Get-ReleaseSha256 $_.FullName
           }
           foreach($name in @('README.md','BUILD.md','LICENSE','RELEASE-NOTES-0.28.4.md')){
             Copy-Item -LiteralPath (Join-Path $srcOpened $name) -Destination (Join-Path $runtime $name) -Force
@@ -112,7 +112,7 @@ jobs:
             if($path -notin $docsChanged){CheckHash (Join-Path $winOpened $path) $runtimeOriginal[$path]}
           }
           foreach($path in $openedFiles){
-            CheckHash (Join-Path $winOpened $path) (H (Join-Path $runtime $path))
+            CheckHash (Join-Path $winOpened $path) (Get-ReleaseSha256 (Join-Path $runtime $path))
           }
           if(Compare-Object ($openedFiles | Sort-Object) ((@($runtimeOriginal.Keys)+@('RELEASE-NOTES-0.28.4.md'))|Sort-Object)){throw 'unexpected portable addition'}
           CheckHash (Join-Path $winOpened '追光看图.exe') $expectedPE
@@ -123,13 +123,13 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'distributable reopened native loopback failed'}
           $hashlines=@()
           foreach($file in @($winzip,$sourcezip)){
-            $h=H $file; $size=(Get-Item -LiteralPath $file).Length; $name=[IO.Path]::GetFileName($file)
+            $h=Get-ReleaseSha256 $file; $size=(Get-Item -LiteralPath $file).Length; $name=[IO.Path]::GetFileName($file)
             $hashlines+="$h  $name"
             Write-Output "RELEASE_ASSET $name size=$size sha256=$h"
           }
           $hashpath=Join-Path $output 'SHA256SUMS.txt'
           Set-Content -LiteralPath $hashpath -Value $hashlines -Encoding ascii
-          Write-Output "RELEASE_ASSET SHA256SUMS.txt size=$((Get-Item -LiteralPath $hashpath).Length) sha256=$(H $hashpath)"
+          Write-Output "RELEASE_ASSET SHA256SUMS.txt size=$((Get-Item -LiteralPath $hashpath).Length) sha256=$(Get-ReleaseSha256 $hashpath)"
           Write-Output 'DISTRIBUTABLE_GATE_OK; artifact only, no main/tag/release changes'
       - name: Preserve verified distributables only
         uses: actions/upload-artifact@v4
