@@ -189,32 +189,38 @@ func studioPSDProfile(r io.ReaderAt, size int64) ([]byte, error) {
 		return nil, errors.New("PSD 资源边界无效")
 	}
 	p += 4
-	for i := 0; i < maxPSDResources && p+12 <= end; i++ {
+	var profile []byte
+	bad := errors.New("PSD 资源结构损坏，未默默丢弃颜色配置")
+	for i := 0; p < end; i++ {
+		if i >= maxPSDResources || end-p < 12 {
+			return nil, bad
+		}
 		var a [7]byte
 		if _, e := r.ReadAt(a[:], p); e != nil || string(a[:4]) != "8BIM" {
-			break
+			return nil, bad
 		}
 		p += 6 + (int64(a[6])+2)&^1
 		if p+4 > end {
-			break
+			return nil, bad
 		}
 		if _, e := r.ReadAt(z[:], p); e != nil {
 			return nil, e
 		}
 		p += 4
 		n := int64(binary.BigEndian.Uint32(z[:]))
-		if p+n > end {
-			break
+		if n+(n%2) > end-p {
+			return nil, bad
 		}
 		if binary.BigEndian.Uint16(a[4:6]) == 1039 {
-			if n < 132 || n > 4<<20 {
+			if profile != nil || n < 132 || n > 4<<20 {
 				return nil, errors.New("PSD ICC 资源长度无效")
 			}
-			q := make([]byte, n)
-			_, e := r.ReadAt(q, p)
-			return q, e
+			profile = make([]byte, n)
+			if _, e := r.ReadAt(profile, p); e != nil {
+				return nil, e
+			}
 		}
 		p += (n + 1) &^ 1
 	}
-	return nil, nil
+	return profile, nil
 }

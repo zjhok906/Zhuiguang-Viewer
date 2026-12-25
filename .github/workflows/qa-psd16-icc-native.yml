@@ -1,0 +1,34 @@
+name: Windows PSD16 ICC exact candidate QA (no release)
+on:
+  push:
+    branches:
+      - qa/psd16-icc-hardened-dec25
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.13'
+          cache-dependency-path: source/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact candidate and run native Windows regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config core.autocrlf false
+          if($LASTEXITCODE -ne 0){throw 'git config failed'}
+          git checkout-index -f -a
+          if($LASTEXITCODE -ne 0){throw 'LF checkout normalization failed'}
+          $base = (git rev-parse HEAD^).Trim()
+          if($base -ne '1df175adb8c7daa4b78cacbf481785ecf0a2ddd2'){throw 'unexpected formal base, do not assume exact candidate'}
+          & ./qa/verify-psd16-native.ps1

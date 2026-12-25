@@ -10,6 +10,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"crypto/rand"
@@ -401,7 +402,21 @@ func readPSDComposite(f *os.File, size int64) (image.Image, int, int, error) {
 		layerLengthBytes, rowCountBytes = 8, 4
 	}
 	q, e = intPSD(f, layerLengthBytes)
-	if e != nil || !seekN(q) {
+	if e != nil {
+		return nil, 0, 0, bad
+	}
+	layerStart, e := f.Seek(0, io.SeekCurrent)
+	if e != nil || q > uint64(size-layerStart) {
+		return nil, 0, 0, bad
+	}
+	transparent, err := psdMergedAlpha(io.NewSectionReader(f, layerStart, int64(q)), int64(q), layerLengthBytes)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if transparent && (mode != 3 || n <= channels) {
+		return nil, 0, 0, errors.New("PSD 合成透明通道缺失或不受支持")
+	}
+	if !seekN(q) {
 		return nil, 0, 0, bad
 	}
 	kind, e := intPSD(f, 2)
@@ -416,22 +431,32 @@ func readPSDComposite(f *os.File, size int64) (image.Image, int, int, error) {
 		}
 	}
 	var pixels io.Reader = f
+	var packed *bufio.Reader
 	if kind == 2 || kind == 3 {
-		z, e := zlib.NewReader(f)
+		packed = bufio.NewReader(f)
+		z, e := zlib.NewReader(packed)
 		if e != nil {
 			return nil, 0, 0, bad
 		}
 		defer z.Close()
 		pixels = z
 	}
-	im := image.NewRGBA(image.Rect(0, 0, w, h))
+	// RGB composites with 16-bit channels must retain both bytes. CMYK's
+	// existing 8-bit RGB approximation is a distinct, unchanged path.
+	var im *image.RGBA
+	var im16 *image.RGBA64
+	if depth == 16 && mode == 3 {
+		im16 = image.NewRGBA64(image.Rect(0, 0, w, h))
+	} else {
+		im = image.NewRGBA(image.Rect(0, 0, w, h))
+	}
 	var cmyk []byte
 	if channels == 4 {
 		cmyk = im.Pix
 	}
 	row := make([]byte, w*step)
 	var compressed []byte
-	for c := 0; c < channels; c++ {
+	for c := 0; c < n; c++ {
 		for yy := 0; yy < h; yy++ {
 			if kind != 1 {
 				if _, e = io.ReadFull(pixels, row); e != nil {
@@ -468,6 +493,17 @@ func readPSDComposite(f *os.File, size int64) (image.Image, int, int, error) {
 					return nil, 0, 0, bad
 				}
 			}
+			if c >= channels && !(transparent && c == channels) {
+				continue
+			}
+			if im16 != nil {
+				p := yy*im16.Stride + c*2
+				for j := 0; j < len(row); j += 2 {
+					copy(im16.Pix[p:p+2], row[j:j+2])
+					p += 8
+				}
+				continue
+			}
 			p := yy*im.Stride + c
 			if channels == 4 {
 				for j := 0; j < len(row); j += step {
@@ -482,6 +518,43 @@ func readPSDComposite(f *os.File, size int64) (image.Image, int, int, error) {
 			}
 		}
 	}
+	// Reading the final byte forces zlib checksum/EOF validation. All
+	// declared planes (including saved selections) have been consumed.
+	var tail [1]byte
+	if _, err := io.ReadFull(pixels, tail[:]); err != io.EOF {
+		return nil, 0, 0, bad
+	}
+	if packed != nil {
+		if _, err := packed.Peek(1); err != io.EOF {
+			return nil, 0, 0, bad
+		}
+	}
+	if transparent {
+		// Photoshop merged RGB is white-matted. Store straight RGB so PNG
+		// and TIFF encoders can preserve the declared alpha rather than
+		// premultiplying or silently painting white into the edges.
+		if im16 != nil {
+			for j := 0; j < len(im16.Pix); j += 8 {
+				alpha := uint32(be.Uint16(im16.Pix[j+6:]))
+				for c := 0; c < 6; c += 2 {
+					be.PutUint16(im16.Pix[j+c:], uint16(psdUnmatte(uint32(be.Uint16(im16.Pix[j+c:])), alpha, 65535)))
+				}
+			}
+			return &image.NRGBA64{Pix: im16.Pix, Stride: im16.Stride, Rect: im16.Rect}, x, y, nil
+		}
+		for j := 0; j < len(im.Pix); j += 4 {
+			for c := 0; c < 3; c++ {
+				im.Pix[j+c] = byte(psdUnmatte(uint32(im.Pix[j+c]), uint32(im.Pix[j+3]), 255))
+			}
+		}
+		return &image.NRGBA{Pix: im.Pix, Stride: im.Stride, Rect: im.Rect}, x, y, nil
+	}
+	if im16 != nil {
+		for j := 0; j < len(im16.Pix); j += 8 {
+			im16.Pix[j+6], im16.Pix[j+7] = 255, 255
+		}
+		return im16, x, y, nil
+	}
 	for j := 0; j < len(im.Pix); j += 4 {
 		if channels == 4 {
 			r, g, b := color.CMYKToRGB(cmyk[j], cmyk[j+1], cmyk[j+2], cmyk[j+3])
@@ -490,6 +563,134 @@ func readPSDComposite(f *os.File, size int64) (image.Image, int, int, error) {
 		im.Pix[j+3] = 255
 	}
 	return im, x, y, nil
+}
+
+// psdMergedAlpha reads only bounded layer-and-mask metadata. A positive
+// layer count or a bare extra channel is not proof of merged transparency.
+func psdMergedAlpha(r *io.SectionReader, size int64, lengthBytes int) (bool, error) {
+	if size == 0 {
+		return false, nil
+	}
+	bad := errors.New("PSD 图层与合成透明度元数据损坏或不受支持")
+	remaining := func() int64 { p, _ := r.Seek(0, io.SeekCurrent); return size - p }
+	skip := func(n uint64) bool {
+		if n > uint64(remaining()) {
+			return false
+		}
+		_, err := r.Seek(int64(n), io.SeekCurrent)
+		return err == nil
+	}
+	merged := false
+	count := func(n uint64) bool {
+		if n == 0 {
+			return true
+		}
+		if n < 2 || n > uint64(remaining()) {
+			return false
+		}
+		v, err := intPSD(r, 2)
+		if err != nil {
+			return false
+		}
+		if int16(v) < 0 {
+			merged = true
+		}
+		return skip(n - 2)
+	}
+	n, err := intPSD(r, lengthBytes)
+	if err != nil || !count(n) {
+		return false, bad
+	}
+	if remaining() == 0 {
+		return merged, nil
+	}
+	// Some writers omit a zero global-mask-length field entirely. Only
+	// skip that optional field if the next bytes are a valid tag signature.
+	pos, _ := r.Seek(0, io.SeekCurrent)
+	var signature [4]byte
+	if _, err := r.ReadAt(signature[:], pos); err != nil {
+		return false, bad
+	}
+	if string(signature[:]) != "8BIM" && string(signature[:]) != "8B64" {
+		n, err = intPSD(r, 4)
+		if err != nil || !skip(n) {
+			return false, bad
+		}
+	}
+	for blocks := 0; remaining() > 0; blocks++ {
+		if blocks >= maxPSDResources {
+			return false, bad
+		}
+		var hdr [8]byte
+		if _, err := io.ReadFull(r, hdr[:]); err != nil {
+			return false, bad
+		}
+		sig, key := string(hdr[:4]), string(hdr[4:])
+		if sig != "8BIM" && sig != "8B64" {
+			return false, bad
+		}
+		width := 4
+		if sig == "8B64" {
+			width = 8
+		}
+		if lengthBytes == 8 {
+			switch key {
+			case "LMsk", "Lr16", "Lr32", "Layr", "Mt16", "Mt32", "Mtrn", "Alph", "FMsk", "lnk2", "FEid", "FXid", "PxSD":
+				width = 8
+			}
+		}
+		n, err = intPSD(r, width)
+		if err != nil || n > uint64(remaining()) {
+			return false, bad
+		}
+		switch key {
+		case "Layr", "Lr16", "Lr32":
+			if !count(n) {
+				return false, bad
+			}
+		case "Mtrn", "Mt16", "Mt32":
+			if n != 0 {
+				return false, bad
+			}
+			merged = true
+		default:
+			if !skip(n) {
+				return false, bad
+			}
+		}
+		if n%2 != 0 && !skip(1) {
+			return false, bad
+		}
+		// Global tagged blocks in common PSD implementations also use
+		// four-byte alignment. Accept the extra two zero bytes only when
+		// followed by a recognized tag signature or exactly end-of-section.
+		if ((n+1)&^uint64(1))%4 == 2 && remaining() >= 2 {
+			pos, _ := r.Seek(0, io.SeekCurrent)
+			var pad [6]byte
+			if remaining() == 2 {
+				if _, err := r.ReadAt(pad[:2], pos); err == nil && pad[0] == 0 && pad[1] == 0 {
+					if !skip(2) {
+						return false, bad
+					}
+				}
+			} else if remaining() >= 6 {
+				if _, err := r.ReadAt(pad[:], pos); err == nil && pad[0] == 0 && pad[1] == 0 &&
+					(string(pad[2:]) == "8BIM" || string(pad[2:]) == "8B64") {
+					if !skip(2) {
+						return false, bad
+					}
+				}
+			}
+		}
+	}
+	return merged, nil
+}
+
+func psdUnmatte(value, alpha, max uint32) uint32 {
+	if alpha == 0 || value <= max-alpha {
+		return 0
+	}
+	return ((value-(max-alpha))*max + alpha/2) / alpha
 }
 func unpackPSDRow(src, dst []byte) bool {
 	at := 0
