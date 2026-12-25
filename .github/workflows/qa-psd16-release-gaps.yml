@@ -1,0 +1,38 @@
+name: Windows exact PSD16 release candidate remaining verification (no release)
+on:
+  push:
+    branches: [qa/psd16-release-gaps-dec25]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.13'
+          cache-dependency-path: source/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify eight outstanding tests and reopen exact-byte portable package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git config core.autocrlf false
+          if($LASTEXITCODE -ne 0){throw 'git config failed'}
+          git checkout-index -f -a
+          if($LASTEXITCODE -ne 0){throw 'LF checkout normalization failed'}
+          if((git rev-parse HEAD^).Trim() -ne '52a1d2fea11e3eddc4c1b5f357adb2a441b425ff'){throw 'wrong exact QA base'}
+          ./qa/verify-release-gap.ps1
+      - name: Actual native application and browser workflows from reopened package
+        shell: pwsh
+        run: ./qa/verify-release-ui.ps1
