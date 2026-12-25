@@ -42,6 +42,31 @@ func rebuildSuffix(format string) string {
 	}
 	return "." + format
 }
+
+// ICC structure check before preserving the original RGB profile. Shared
+// payload offsets are allowed; tag offsets cannot address the header/table.
+func validPSDRGBICC(profile []byte) bool {
+	if len(profile) < 132 || len(profile) > 2<<20 || int(be.Uint32(profile[:4])) != len(profile) || string(profile[16:20]) != "RGB " || string(profile[36:40]) != "acsp" {
+		return false
+	}
+	if pcs := string(profile[20:24]); pcs != "XYZ " && pcs != "Lab " {
+		return false
+	}
+	n := uint64(be.Uint32(profile[128:132]))
+	if n > uint64(len(profile)-132)/12 {
+		return false
+	}
+	tableEnd := 132 + n*12
+	for i := uint64(0); i < n; i++ {
+		p := 132 + i*12
+		off, size := uint64(be.Uint32(profile[p+4:p+8])), uint64(be.Uint32(profile[p+8:p+12]))
+		if off < tableEnd || off%4 != 0 || size < 8 || off > uint64(len(profile)) || size > uint64(len(profile))-off {
+			return false
+		}
+	}
+	return true
+}
+
 func rebuildConvertImage(path, format string, quality int, operation rebuildBatchParams) ([]byte, error) {
 	var im image.Image
 	var x, y int
@@ -60,6 +85,25 @@ func rebuildConvertImage(path, format string, quality int, operation rebuildBatc
 		im, x, y, _, e = readPSDOriginal(f, st.Size())
 		if e != nil {
 			return nil, e
+		}
+		// RGB pixel values are retained in their original color space. Attach
+		// only the matching embedded RGB profile, never a guessed profile or a
+		// CMYK profile to RGB data. Reject an invalid embedded RGB profile.
+		var header [26]byte
+		if _, err = f.ReadAt(header[:], 0); err != nil {
+			return nil, err
+		}
+		if be.Uint16(header[24:26]) == 3 {
+			profile, err := studioPSDProfile(f, st.Size())
+			if err != nil {
+				return nil, err
+			}
+			if len(profile) != 0 {
+				if !validPSDRGBICC(profile) {
+					return nil, errors.New("PSD RGB ICC 配置无效或不受支持，未默默丢弃颜色配置")
+				}
+				metadata.icc = profile
+			}
 		}
 	} else {
 		st, err := os.Lstat(path)

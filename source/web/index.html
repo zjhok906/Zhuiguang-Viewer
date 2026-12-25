@@ -43,7 +43,7 @@ The Initial Developer and Original Developer of the Original Code is 张加辉 (
   <label>输出格式 <select id="batch-format"><option value="same">沿用原格式</option><option value="jpg">JPEG</option><option value="png">PNG</option><option value="webp">WebP</option><option value="tif">TIFF</option><option value="bmp">BMP</option></select></label>
   <label>JPEG 质量 <input id="batch-quality" type="number" min="1" max="100" value="92"></label>
   <label>输出子文件夹 <input id="batch-output" maxlength="100" autocomplete="off"></label>
-  <p class="batch-note">复原测试：支持 JPG、PNG、有可读合成图的 8 位 RGB/CMYK PSD 转 JPG 或 PNG，保留原尺寸和已记录的打印分辨率（DPI）。另存副本，不覆盖原图；其他格式及色彩配置仍待核验。</p>
+  <p class="batch-note">原尺寸格式转换：有真实 RGB 合成图的 8／16 位 PSD，转 PNG／TIFF 保留位深和有效原 ICC；无 ICC 不补造，异常配置逐项报错。JPEG 等按输出格式位深；缩放、旋转和 CMYK 特殊色彩配置不在上述精度保证内。另存副本，不覆盖原图。</p>
  </div>
  <div id="batch-rename" class="batch-fields" hidden>
   <label>命名模板 <input id="batch-pattern" maxlength="150" autocomplete="off" value="照片-###"></label>
@@ -81,7 +81,7 @@ The Initial Developer and Original Developer of the Original Code is 张加辉 (
 </dialog>
 <dialog id="about-dialog" aria-labelledby="about-title">
 <div class="about-hero"><img src="logo.svg" width="62" height="62" alt=""><div><h2 id="about-title">追光看图</h2><p>经典看图 · 摄影爱好者专业版</p></div></div>
-<p class="about-version">v0.25 · Windows 免安装试用版</p>
+<p class="about-version">v0.28.4 · Windows 免安装版</p>
 <section id="about-author" class="about-section" aria-labelledby="about-author-heading">
 <h3 id="about-author-heading">作者介绍</h3>
 <p class="about-byline"><strong>加辉影像</strong><span>摄影与后期工作者</span></p>
