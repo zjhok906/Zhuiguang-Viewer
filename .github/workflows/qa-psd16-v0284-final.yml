@@ -1,0 +1,32 @@
+name: Windows v0.28.4 exact version-only release gate (no release)
+on:
+  push:
+    branches: [qa/psd16-v0284-final-dec25]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.13'
+          cache-dependency-path: source/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build exact version-only PE and verify reopened native package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git config core.autocrlf false
+          if($LASTEXITCODE -ne 0){throw 'git config failed'}
+          git checkout-index -f -a
+          if($LASTEXITCODE -ne 0){throw 'LF checkout failed'}
+          if((git rev-parse HEAD^).Trim() -ne '52a1d2fea11e3eddc4c1b5f357adb2a441b425ff'){throw 'wrong exact candidate base'}
+          ./qa/verify-v0284.ps1
