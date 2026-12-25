@@ -1,0 +1,141 @@
+name: Windows v0.28.4 verified distributable artifact (no release)
+on:
+  push:
+    branches: [qa/psd16-v0284-artifacts-dec25]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.13'
+          cache-dependency-path: source/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rebuild and repeat pinned native gate then make exact distributables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $candidate='a85b7816ce61c8dfcfc4a7ba656f4b4b6c63ccf9'
+          $baseline='1df175adb8c7daa4b78cacbf481785ecf0a2ddd2'
+          $repo=(Get-Location).Path
+          $expectedDiff=@('README.md','RELEASE-NOTES-0.28.4.md','source/psd_global_padding_extra_test.go','source/psd_icc_precision_test.go','source/psd_independent_edges_test.go','source/psd_independent_selection_test.go','source/rebuild_batch.go','source/rebuild_formats.go','source/studio_icc.go','source/web/index.html','transparent.psd')
+          $qaOnly=@('.github/workflows/qa-psd16-icc-native.yml','.github/workflows/qa-psd16-v0284-final.yml','qa/psd16-candidate-manifest.json','qa/verify-psd16-loopback.cjs','qa/verify-psd16-native.ps1','qa/verify-v0284.ps1')
+          if((git rev-parse HEAD^).Trim() -ne $candidate){throw 'wrong exact candidate parent'}
+          if($LASTEXITCODE -ne 0){throw 'git parent query failed'}
+          $changes=@(git -c core.quotepath=false diff --name-only $baseline $candidate)
+          if($LASTEXITCODE -ne 0 -or (Compare-Object ($changes|Sort-Object) (($expectedDiff+$qaOnly)|Sort-Object))){throw 'candidate change whitelist mismatch'}
+          $headChanges=@(git diff --name-only $candidate HEAD)
+          if($LASTEXITCODE -ne 0 -or $headChanges.Count -ne 1 -or $headChanges[0] -ne '.github/workflows/qa-psd16-v0284-artifacts.yml'){throw 'unexpected artifact workflow commit changes'}
+          git config core.autocrlf false
+          if($LASTEXITCODE -ne 0){throw 'git config failed'}
+          git checkout-index -f -a
+          if($LASTEXITCODE -ne 0){throw 'LF checkout failed'}
+          ./qa/verify-v0284.ps1
+          $root=Join-Path $env:RUNNER_TEMP 'zg-v0284-final'
+          $runtime=Join-Path $root 'runtime'
+          $output=Join-Path $repo 'release-artifacts'
+          New-Item -ItemType Directory -Path $output|Out-Null
+          $expectedPE='1688f2e4878c9c29c687d27fffd898d6a3194c90d34e89defb5fc3573fec3076'
+          function H([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
+          function CheckHash([string]$p,[string]$sha){if((H $p) -ne $sha){throw "hash mismatch $p"}}
+          CheckHash (Join-Path $runtime '追光看图.exe') $expectedPE
+          $sourcezip=Join-Path $output 'Zhuiguang-v0.28.4-Source.zip'
+          $winzip=Join-Path $output 'Zhuiguang-v0.28.4-Windows-x64.zip'
+          # Only the release source paths, no .git, temporary workflows, qa manifests, or runner data.
+          $sourcePaths=@('BUILD.md','LICENSE','README.md','RELEASE-NOTES-0.28.1.md','RELEASE-NOTES-0.28.2.md','RELEASE-NOTES-0.28.3.md','RELEASE-NOTES-0.28.4.md','docs','source','transparent.psd')
+          git archive --format=zip "--output=$sourcezip" $candidate -- $sourcePaths
+          if($LASTEXITCODE -ne 0){throw 'source archive failed'}
+          $srcOpened=Join-Path $root 'source-opened'
+          Expand-Archive -LiteralPath $sourcezip -DestinationPath $srcOpened
+          $sourceExpected=@(git -c core.quotepath=false ls-tree -r --name-only $candidate -- $sourcePaths)
+          if($LASTEXITCODE -ne 0){throw 'source inventory command failed'}
+          $actual=@(Get-ChildItem -LiteralPath $srcOpened -Recurse -File -Force|ForEach-Object{[IO.Path]::GetRelativePath($srcOpened,$_.FullName).Replace('\','/')})
+          if(Compare-Object ($actual|Sort-Object) ($sourceExpected|Sort-Object)){throw 'source zip inventory mismatch'}
+          foreach($path in $sourceExpected){
+            $sha=(git rev-parse "$($candidate):$path").Trim()
+            if($LASTEXITCODE -ne 0){throw "missing tracked path $path"}
+            $actualsha=(git hash-object --no-filters -- (Join-Path $srcOpened $path)).Trim()
+            if($LASTEXITCODE -ne 0 -or $sha -ne $actualsha){throw "source blob differs $path"}
+          }
+          Write-Output "SOURCE_ZIP_EXACT_RELEASE_PATHS_OK files=$($actual.Count)"
+          # Replace only explicit package documentation; preserve all old official dependency/notice bytes.
+          $runtimeOriginal=@{}
+          Get-ChildItem -LiteralPath $runtime -Recurse -File -Force|ForEach-Object{
+            $rel=[IO.Path]::GetRelativePath($runtime,$_.FullName).Replace('\','/')
+            $runtimeOriginal[$rel]=H $_.FullName
+          }
+          foreach($name in @('README.md','BUILD.md','LICENSE','RELEASE-NOTES-0.28.4.md')){
+            Copy-Item -LiteralPath (Join-Path $srcOpened $name) -Destination (Join-Path $runtime $name) -Force
+          }
+          Copy-Item -LiteralPath (Join-Path $srcOpened 'source/CPAL-NOTICE.md') -Destination (Join-Path $runtime 'source/CPAL-NOTICE.md') -Force
+          $intro=@'
+          追光看图 v0.28.4
+          完整解压后双击 追光看图.exe。请保留 codecs 和授权说明。
+          证件照、抠图和模板：证件照.md
+          Nikon NEF 原始显影：Nikon-NEF.md
+          '@
+          Set-Content -LiteralPath (Join-Path $runtime '使用说明.txt') -Value $intro -Encoding utf8
+          $notes=@'
+          # 追光看图 v0.28.4 便携版测试说明
+
+          本版原尺寸、无几何调整的 RGB PSD 支持保留 16 位 PNG/TIFF 与有效源 RGB ICC；透明合成标记和损坏格式严格校验。缩放旋转仍走原有8位路径；不承诺所有图层、隐藏颜色或所有ICC语义。Windows v0.28.4 原生 PE 和实际“关于”版本、真实本机接口已核对，透明黄金输出和坏输入均通过既有精确测试门禁。
+          业务原生像素验收：https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51757204091
+          额外8项、正式运行组件及全应用验收：https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51759327223
+          精确版本号、原生复验：https://github.com/zjhok906/Zhuiguang-Viewer/actions/runs/51761599172
+          模型使用本机模拟、文件关联使用模拟注册表；尚未在用户电脑或真实打印硬件验收。
+          对应完整源码 ZIP：Zhuiguang-v0.28.4-Source.zip（发布时与本包同时提供）。
+          商业合作：zhang_906@outlook.com
+          '@
+          Set-Content -LiteralPath (Join-Path $runtime '本版测试说明.md') -Value $notes -Encoding utf8
+          foreach($name in @('LICENSE','source/CPAL-NOTICE.md','授权说明/PhotoCraft-ATTRIBUTION.md','授权说明/PhotoCraft-LICENSE-APACHE','授权说明/PhotoCraft-LICENSE-MIT','授权说明/PhotoCraft-NOTICE','授权说明/LibRaw-4d9bd21-upstream-source.tar.gz','授权说明/MODNet-LICENSE.txt','授权说明/ONNXRuntime-LICENSE.txt','授权说明/ONNXRuntime-ThirdPartyNotices.txt','授权说明/Pigo-MIT.txt','授权说明/Deep-Chat-MIT.txt')){
+            if(-not (Test-Path -LiteralPath (Join-Path $runtime $name) -PathType Leaf)){throw "missing license $name"}
+            CheckHash (Join-Path $runtime $name) $runtimeOriginal[$name]
+          }
+          if(-not (Get-Content -LiteralPath (Join-Path $runtime 'source/CPAL-NOTICE.md') -Raw).Contains('zhang_906@outlook.com')){throw 'missing CPAL attribution'}
+          Compress-Archive -Path (Join-Path $runtime '*') -DestinationPath $winzip -CompressionLevel Optimal
+          $winOpened=Join-Path $root 'distributable-opened'
+          Expand-Archive -LiteralPath $winzip -DestinationPath $winOpened
+          $runtimeFiles=@(Get-ChildItem -LiteralPath $runtime -Recurse -File -Force|ForEach-Object{[IO.Path]::GetRelativePath($runtime,$_.FullName).Replace('\','/')})
+          $openedFiles=@(Get-ChildItem -LiteralPath $winOpened -Recurse -File -Force|ForEach-Object{[IO.Path]::GetRelativePath($winOpened,$_.FullName).Replace('\','/')})
+          if(Compare-Object ($runtimeFiles|Sort-Object) ($openedFiles|Sort-Object)){throw 'portable zip inventory mismatch'}
+          $docsChanged=@('README.md','BUILD.md','使用说明.txt','本版测试说明.md')
+          foreach($path in $runtimeOriginal.Keys){
+            if($path -notin $docsChanged){CheckHash (Join-Path $winOpened $path) $runtimeOriginal[$path]}
+          }
+          foreach($path in $openedFiles){
+            CheckHash (Join-Path $winOpened $path) (H (Join-Path $runtime $path))
+          }
+          if(Compare-Object ($openedFiles | Sort-Object) ((@($runtimeOriginal.Keys)+@('RELEASE-NOTES-0.28.4.md'))|Sort-Object)){throw 'unexpected portable addition'}
+          CheckHash (Join-Path $winOpened '追光看图.exe') $expectedPE
+          Write-Output "PORTABLE_REOPENED_ALL_BYTES_LICENSE_RUNTIME_PINS_OK files=$($openedFiles.Count)"
+          $proof2=Join-Path $root 'distributable-native-proof'
+          New-Item -ItemType Directory -Path $proof2|Out-Null
+          node (Join-Path $root 'helper/verify-v0284.cjs') (Join-Path $winOpened '追光看图.exe') (Join-Path $repo 'transparent.psd') $proof2
+          if($LASTEXITCODE -ne 0){throw 'distributable reopened native loopback failed'}
+          $hashlines=@()
+          foreach($file in @($winzip,$sourcezip)){
+            $h=H $file; $size=(Get-Item -LiteralPath $file).Length; $name=[IO.Path]::GetFileName($file)
+            $hashlines+="$h  $name"
+            Write-Output "RELEASE_ASSET $name size=$size sha256=$h"
+          }
+          $hashpath=Join-Path $output 'SHA256SUMS.txt'
+          Set-Content -LiteralPath $hashpath -Value $hashlines -Encoding ascii
+          Write-Output "RELEASE_ASSET SHA256SUMS.txt size=$((Get-Item -LiteralPath $hashpath).Length) sha256=$(H $hashpath)"
+          Write-Output 'DISTRIBUTABLE_GATE_OK; artifact only, no main/tag/release changes'
+      - name: Preserve verified distributables only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zhuiguang-v0.28.4-verified-distributables
+          path: release-artifacts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
